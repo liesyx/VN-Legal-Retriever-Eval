@@ -100,11 +100,14 @@ The project is built as an **MLOps system**, not just an app: every data or mode
   │    ├── feedback.py                        /* Collect thumbs-down questions from Loki, merge into a new golden set */
   │    ├── bench_lib.py                       /* Benchmark library (TF-IDF, RRF, full metrics, Holm, randomization test) */
   │    ├── bench_dashboard.py                 /* Self-contained benchmark dashboard (dashboard.html) */
-  │    └── bench_mlflow.py                    /* Log the benchmark to MLflow: parent run + one child run per method */
+  │    ├── bench_mlflow.py                    /* Log the benchmark to MLflow: parent run + one child run per method */
+  │    ├── rewrite.py                         /* Query-rewrite experiment: training pairs, n8n parsing, API calls, paired tests */
+  │    └── rewrite_plots.py                   /* Charts + self-contained report.html for the query-rewrite experiment */
   ├── n8n/legal-ask.nodes.json               /* Parameters of the n8n Q&A workflow nodes (rewrite, search, answer) */
   ├── kaggle
   │    ├── legal_rag_build.ipynb              /* Build index + golden set, evaluate, gate, publish */
-  │    └── legal_rag_benchmark.ipynb          /* Compare 8 retrieval methods, log to MLflow */
+  │    ├── legal_rag_benchmark.ipynb          /* Compare 8 retrieval methods, log to MLflow */
+  │    └── legal_rag_rewrite.ipynb            /* Query rewriting: LoRA-tuned small LLM vs API vs original question */
   ├── helm
   │    ├── legal-rag                          /* Chart of the application (namespace legal-rag) */
   │    │    ├── Chart.yaml
@@ -133,6 +136,7 @@ The project is built as an **MLOps system**, not just an app: every data or mode
   │    └── Dockerfile                         /* busybox httpd image */
   ├── tests
   │    ├── test_all.py                        /* Full test suite run by Jenkins */
+  │    ├── test_rewrite.py                    /* Tests of mlops/rewrite.py (prompt identical to n8n, title cleaning, leakage filter) */
   │    ├── test_web.py                        /* Browser test of the web UI (follow-up questions, new chat) */
   │    ├── test_n8n.js                        /* Tests of the n8n workflow expressions (node tests/test_n8n.js) */
   │    ├── fixture.py                         /* Small fake index (90 Articles) in the notebook output format */
@@ -270,6 +274,9 @@ Run it with **Save Version → Save & Run All** so the output (index + golden se
 `kaggle/legal_rag_benchmark.ipynb` takes the build notebook's output as **Input** and compares 8 methods on the same index and the same golden set: TF-IDF → BM25 syllables → BM25 syllables + bigrams → bge-m3 → AITeamVN → hybrid → hybrid + rerank (question) → hybrid + rerank (title, score mixing). Parameters (k1, b, α, β) are tuned on dev, scored on test, with bootstrap confidence intervals and paired randomization tests corrected with Holm. Everything is logged to the MLflow experiment `legal-rag-benchmark`: a parent run with `dashboard.html` and the α / β tuning curves, and one child run per method (all metrics, Recall@k curve).
 ![](images/11_mlflow_compare.png)
 *Comparing runs side by side in MLflow (chart view).*
+
+#### 5. Query rewriting: fine-tuned small LLM vs API
+`kaggle/legal_rag_rewrite.ipynb` runs end to end on its own: it builds (or reuses) the index, rebuilds golden_v1 with the same seed and checks it against the old file when given as Input, calls the API in parallel (16 threads, no n8n) and draws every chart into `report.html`. It does not rerun the 8 methods; it only changes the input of the deployed retriever, composed exactly as n8n does (`question = title + ". " + question`, `rerank_query = title`). Training pairs are `question_text -> title` from the Q&A dataset, minus every golden question (dev and test) and near-duplicates of them, with law names, numbers and years removed from titles. Qwen2.5 is LoRA-tuned, the checkpoint is chosen on dev by retrieval nDCG@10, and test compares five inputs (original question, base Qwen, tuned Qwen, the n8n prompt on the API, editor title as an upper bound) under hybrid and hybrid + rerank, with paired randomization tests and Holm correction. Results go to the MLflow experiment `legal-rag-rewrite`.
 
 ## IV. Deploy the serving stack with Helm
 In normal operation Jenkins deploys everything (section VI). The commands below are what it runs.

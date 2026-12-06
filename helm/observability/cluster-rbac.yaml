@@ -35,3 +35,15 @@ metadata:
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: observability-prometheus }
 subjects:
   - { kind: ServiceAccount, name: prometheus, namespace: observability }
+---
+# 3) Headlamp (templates/headlamp.yaml) toàn quyền cụm: xem/sửa mọi namespace, node, Secret...
+# Jenkins chỉ cấp được quyền trong legal-rag/observability; quyền cấp cụm phải do admin apply file này.
+# CẢNH BÁO: Headlamp tự đăng nhập bằng SA này => ai qua được basic auth của headlamp.oci.lexsy.pro.vn là admin cả cụm
+# (đọc mọi Secret, tạo pod privileged chiếm node). Muốn chỉ xem toàn cụm: đổi "cluster-admin" thành "view".
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-cluster-admin
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+subjects:
+  - { kind: ServiceAccount, name: headlamp, namespace: observability }
