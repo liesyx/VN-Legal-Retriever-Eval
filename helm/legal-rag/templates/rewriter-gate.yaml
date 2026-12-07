@@ -1,0 +1,186 @@
+{{- if and .Values.rewriter.enabled .Values.rewriter.gate.enabled }}
+{{- $r := .Values.rewriter }}
+{{- $g := .Values.rewriter.gate }}
+# CỔNG CHẤT LƯỢNG CHO MODEL VIẾT LẠI CÂU HỎI — chạy TRƯỚC khi Helm đổi Deployment (sau Job legal-rag-eval):
+#   1. fetch-manifest : tải manifest.json (sha256 của model.gguf) + bộ câu hỏi chuẩn từ MinIO
+#   2. check          : MLflow có run ĐẠT offline cho đúng vân tay (GGUF + bộ câu hỏi + prompt)? chưa có -> DỪNG deploy.
+#                       Đã qua smoke test CPU ở lần trước -> ghi /work/skip, các bước sau bỏ qua (vài giây).
+#   3. fetch-model    : tải model.gguf (~1 GB)
+#   4. llama (sidecar): llama.cpp phục vụ model trên CPU của cụm, chỉ trong Job này (cần Kubernetes ≥ 1.29: native sidecar)
+#   5. smoke          : viết lại N câu dev, đo p95 + tỉ lệ đúng định dạng; không đạt -> DỪNG deploy, production giữ model cũ
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-rewriter-gate
+  labels:
+    app.kubernetes.io/name: legal-rag-rewriter-gate
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "1"                          # sau Job đánh giá bộ tìm (weight 0)
+    helm.sh/hook-delete-policy: before-hook-creation  # giữ Job (và log) tới lần deploy sau
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ $g.timeoutSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: legal-rag-rewriter-gate
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: fetch-manifest
+          image: {{ .Values.fetchImage }}
+          command: ["sh", "-ec"]
+          args:
+            - |
+              rclone copyto "s3:$S3_BUCKET/{{ include "legal-rag.rewriterRef" . }}/manifest.json" /work/manifest.json
+              rclone copyto "s3:$S3_BUCKET/{{ .Values.quality.golden }}" /work/golden.jsonl.gz
+              cat /work/manifest.json
+          env:
+            {{- include "legal-rag.rcloneEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+        - name: check
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["python", "-m", "mlops.rewriter_gate", "check", "--manifest", "/work/manifest.json", "--skip", "/work/skip"]
+          env:
+            {{- include "legal-rag.rewriterGateEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+        - name: fetch-model
+          image: {{ .Values.fetchImage }}
+          command: ["sh", "-ec"]
+          args:
+            - |
+              if [ -f /work/skip ]; then echo "đã qua smoke test -> không tải model"; exit 0; fi
+              rclone copyto --stats-one-line "s3:$S3_BUCKET/{{ include "legal-rag.rewriterRef" . }}/model.gguf" /models/model.gguf
+          env:
+            {{- include "legal-rag.rcloneEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: models, mountPath: /models }
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+        - name: llama                     # native sidecar: chạy song song container smoke, tự tắt khi smoke xong
+          image: {{ $r.image }}
+          restartPolicy: Always
+          command: ["sh", "-c"]
+          args:
+            - |
+              if [ -f /work/skip ]; then exec sleep 2147483647; fi
+              exec /app/llama-server --model /models/model.gguf --alias qwen-rewriter --jinja --host 127.0.0.1 --port 8080 \
+                --ctx-size {{ $r.ctxSize }} --threads {{ $r.threads }} --parallel 1 --n-predict 48
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 300m, memory: 1536Mi }
+            limits: { cpu: "2", memory: 2Gi }
+          volumeMounts:
+            - { name: models, mountPath: /models, readOnly: true }
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: smoke
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["python", "-m", "mlops.rewriter_gate", "smoke", "--manifest", "/work/manifest.json", "--skip", "/work/skip",
+                    "--golden", "/work/golden.jsonl.gz", "--base-url", "http://127.0.0.1:8080/v1",
+                    "--n", {{ $g.smokeQuestions | quote }}]
+          env:
+            {{- include "legal-rag.rewriterGateEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: models
+          emptyDir: { sizeLimit: 2Gi }
+        - { name: work, emptyDir: { sizeLimit: 64Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+---
+# Deploy xong -> alias "champion" của legal-rag-rewriter trỏ tới phiên bản vừa lên production. Không bao giờ báo lỗi.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-rewriter-promote
+  labels:
+    app.kubernetes.io/name: legal-rag-rewriter-promote
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: legal-rag-rewriter-promote
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: fetch-manifest
+          image: {{ .Values.fetchImage }}
+          command: ["sh", "-ec"]
+          args:
+            - rclone copyto "s3:$S3_BUCKET/{{ include "legal-rag.rewriterRef" . }}/manifest.json" /work/manifest.json
+          env:
+            {{- include "legal-rag.rcloneEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: promote
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["python", "-m", "mlops.rewriter_gate", "promote", "--manifest", "/work/manifest.json"]
+          env:
+            {{- include "legal-rag.rewriterGateEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: work, emptyDir: { sizeLimit: 16Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+{{- end }}

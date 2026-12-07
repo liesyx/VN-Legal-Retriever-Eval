@@ -396,6 +396,17 @@ The golden set protects quality **before** a deploy; user feedback watches it **
 ![](images/16_grafana_quality.png)
 *Quality row in Grafana: thumbs-down rate, “no Article found” rate, question ↔ data similarity, user feedback log.*
 
+#### Query-rewriter model lifecycle (Qwen2.5-1.5B LoRA)
+The team fine-tunes its own model and runs it through the full lifecycle (design: [docs/QWEN_REWRITER.md](docs/QWEN_REWRITER.md)):
+1. **Train** — `kaggle/legal_rag_rewrite.ipynb`: LoRA SFT (question → editor title, plus corrected titles from feedback), merge, convert to **GGUF Q4_K_M**, score TEST with the GGUF itself through llama.cpp.
+2. **Offline gate + registry** — nDCG@10 must beat the original question and stay within 0.01 of the champion; with `PUBLISH=True` the notebook uploads `models/qwen-rewriter/vN/{model.gguf,manifest.json}` to MinIO and registers `legal-rag-rewriter` vN with alias `candidate`.
+3. **Deploy gate** — set `rewriter.version: vN` (and `rewriter.enabled: true`) in `helm/legal-rag/values.yaml`, push. The pre-upgrade Job `legal-rag-rewriter-gate` checks MLflow for a passed run with the same fingerprint (GGUF sha256 + golden + prompt), then runs a CPU smoke test in the cluster (p95 ≤ 6 s, ≥ 95 % well-formed titles). Fail → Helm stops, production keeps the old model. Pass → post-upgrade Job moves alias `champion`.
+4. **Serve** — llama.cpp server (`--jinja`, API key, NodePort 30086). n8n sends **first-turn** questions to Qwen; follow-ups (with history) and any Qwen error / timeout (8 s) / bad format go to the LLM API.
+5. **Monitor** — `legal_rewrite_total{turn,source}`, latency and 👎 rate split by source, llama.cpp token/s in Grafana's "Viết lại câu hỏi" row.
+6. **Feedback → retrain** — `python -m mlops.feedback export-titles --loki <url> -o titles.jsonl` exports first-turn 👎 with the title Qwen wrote; a person fills `target`, uploads it as `train/feedback_titles_vK.jsonl`, the next notebook run trains on it.
+
+One-time setup: add `REWRITER_API_KEY` to Secret `legal-rag-secrets`; `kubectl -n observability create secret generic rewriter-metrics --from-literal=api-key=<same key>`; Coolify route `rewriter.oci.lexsy.pro.vn → http://10.0.0.47:30086`; in n8n create an OpenAI credential with that base URL (`/v1`) and key, then add the nodes from `n8n/legal-ask.nodes.json`. Requires k3s ≥ 1.29 (the gate Job uses a native sidecar).
+
 ## VIII. Demo & results
 
 #### 1. Demo: asking a question

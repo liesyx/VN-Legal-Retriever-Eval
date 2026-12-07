@@ -64,4 +64,31 @@ assert(at.startsWith('Bạn là trợ lý tra cứu pháp luật Việt Nam. Hô
 const rw = Function('$json', `return (${ex(N['Viết lại câu hỏi'].text)});`)({ question: 'Thế còn con thì sao?', history_text: 'Lượt 1\nNgười hỏi: A' });
 assert(rw.startsWith('Bạn giúp hệ thống tra cứu') && rw.endsWith('LỊCH SỬ HỘI THOẠI:\nLượt 1\nNgười hỏi: A\n\nCÂU HỎI MỚI:\nThế còn con thì sao?'), rw.slice(-120));
 assert(N['Viết lại câu hỏi'].messages.messageValues.length === 0 && N['Trả lời theo nguồn'].messages.messageValues.length === 0, 'không dùng system message');
-console.log('✓ biểu thức n8n: chuẩn hoá history, tách câu đầy đủ/tiêu đề (+ dự phòng), body API, phát hiện trích dẫn ngoài nguồn, prompt trả lời');
+// 7. Qwen (model nhóm fine-tune): lượt 1 đi Qwen, có lịch sử đi API; prompt = mlops.rewrite.sft_prompt (test_rewrite khoá phần chữ)
+const iff = n => N[n].conditions.conditions[0];
+const hist = iff('Có lịch sử?');
+assert(run(hist.leftValue, { history: [] }, {}) === 0 && run(hist.leftValue, { history: [{ q: 'a' }] }, {}) === 1 &&
+       hist.operator.operation === 'gt' && hist.rightValue === 0, 'IF có lịch sử');
+const qp = q => Function('$json', `return (${ex(N['Viết lại (Qwen)'].text)});`)({ question: q });
+assert(qp('  Ly hôn \n\n  ai nuôi con? ').endsWith('Câu hỏi: Ly hôn ai nuôi con?'), qp('  Ly hôn \n\n  ai nuôi con? ').slice(-40));
+const longQ = ('từ ').repeat(1500);                       // 4500 ký tự -> cắt ở khoảng trắng trước ký tự 2000, thêm " …"
+const lq = qp(longQ), head = qp('');
+assert(lq.startsWith(head) && lq.endsWith(' …') && lq.length - head.length <= 2002 && !lq.slice(head.length).includes('  '), 'cắt câu dài');
+assert(N['Viết lại (Qwen)'].messages.messageValues.length === 0, 'Qwen: không dùng system message (prompt train nằm ở user)');
+const opt = N['Qwen (llama.cpp)'].options;
+assert(opt.maxTokens === 48 && opt.temperature === 0 && opt.timeout === 8000 && opt.maxRetries === 0, JSON.stringify(opt));
+const S = require(path.join(__dirname, '..', 'n8n', 'legal-ask.nodes.json'));
+assert(S.node_settings['Viết lại (Qwen)'].onError === 'continueErrorOutput', 'Qwen lỗi phải đi nhánh lỗi -> API');
+// Qwen trả đúng / sai định dạng
+const fmt = t => run(iff('Qwen đúng định dạng?').leftValue, { text: t }, {});
+assert(fmt('Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con') === true, 'đúng định dạng');
+assert(fmt('Tiêu đề: Ly hôn') === false && fmt('') === false && fmt('Câu hỏi đầy đủ: -') === false, 'sai định dạng');
+// nguồn viết lại: Qwen / API (lượt 2 hoặc Qwen hỏng) / none
+const srcOf = (text, apiRan) => Function('$json', '$', `return (${ex(asg('Câu hỏi ngắn', 'rewrite_source'))});`)(
+  { text }, n => ({ isExecuted: n === 'Viết lại câu hỏi' ? apiRan : true, item: { json: {} } }));
+assert(srcOf('Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con', false) === 'qwen', 'qwen');
+assert(srcOf('Câu hỏi đầy đủ: -\nTiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con', true) === 'api', 'api');
+assert(srcOf('', true) === 'none' && srcOf('Tiêu đề: Ly hôn', false) === 'none', 'none');
+const fo = asg('Định dạng câu trả lời', 'rewrite_source'), ff = asg('Định dạng câu trả lời', 'is_follow_up');
+assert(run(fo, {}, { 'Câu hỏi ngắn': { rewrite_source: 'qwen' } }) === 'qwen' && run(ff, {}, { 'Câu hỏi ngắn': { is_follow_up: false } }) === false, 'trả về nguồn');
+console.log('✓ biểu thức n8n: chuẩn hoá history, tách câu đầy đủ/tiêu đề (+ dự phòng), body API, phát hiện trích dẫn ngoài nguồn, prompt trả lời, nhánh Qwen (lượt 1) / API (có lịch sử, Qwen hỏng), nguồn viết lại');

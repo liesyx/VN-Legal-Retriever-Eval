@@ -76,11 +76,14 @@ def plot_dev_checkpoints(dev_pick, refs: dict, path, metric="ndcg_at_10_dev") ->
     vals = list(ck[metric]) + [v for v in refs.values() if v is not None]
     pad = (max(vals) - min(vals)) * 0.15 or 0.01
     ax.set_ylim(min(vals) - pad, max(vals) + pad)
-    for k, v in refs.items():
-        if v is None:
-            continue
+    lo, hi = ax.get_ylim()
+    gap = (hi - lo) * 0.06  # ~ một dòng chữ cỡ 9 trên trục cao 4 inch
+    placed = []  # đẩy nhãn ra xa nhau khi hai đường ngang quá gần
+    for k, v in sorted(((k, v) for k, v in refs.items() if v is not None), key=lambda kv: kv[1]):
         ax.axhline(v, color=COLOR[k], linewidth=1.5, linestyle=(0, (4, 3)))
-        ax.text(len(ck) - 0.5, v, f" {LABEL[k]} {v:.4f}", va="center", ha="left", color=INK2, fontsize=9)
+        y = max(v, placed[-1] + gap) if placed else v
+        placed.append(y)
+        ax.text(len(ck) - 0.5, y, f" {LABEL[k]} {v:.4f}", va="center", ha="left", color=INK2, fontsize=9)
     ax.set_xticks(xs, [f"epoch {i + 1}" for i in xs])
     ax.set_xlim(-0.5, len(ck) - 0.5)
     ax.set(title="Chọn checkpoint trên DEV (nDCG@10 của bộ tìm, hybrid)", ylabel="nDCG@10 (dev)")

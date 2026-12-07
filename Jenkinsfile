@@ -159,6 +159,9 @@ pipeline {
             || { echo "===== log Job cổng chất lượng ($RELEASE-eval) ====="
                  kubectl -n $NAMESPACE logs job/$RELEASE-eval --all-containers --tail=80 2>/dev/null \
                    || echo "(không đọc được log: kubectl -n $NAMESPACE logs job/$RELEASE-eval --all-containers)"
+                 echo "===== log Job cổng model viết lại câu hỏi ($RELEASE-rewriter-gate) ====="
+                 kubectl -n $NAMESPACE logs job/$RELEASE-rewriter-gate --all-containers --tail=60 2>/dev/null \
+                   || echo "(không có hoặc không đọc được: rewriter.enabled=false?)"
                  exit 1; }
             helm -n $NAMESPACE history $RELEASE --max 5
           '''

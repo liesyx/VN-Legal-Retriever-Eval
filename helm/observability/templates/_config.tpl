@@ -21,6 +21,20 @@ scrape_configs:
       - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }
       - { source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name], target_label: app }
 
+  {{- if .Values.prometheus.rewriter.enabled }}
+  # Model viết lại câu hỏi (llama.cpp, namespace legal-rag): /metrics đòi API key -> đọc từ Secret (tạo tay, xem README)
+  - job_name: rewriter
+    authorization: { credentials_file: /etc/prometheus-secrets/rewriter/api-key }
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [legal-rag] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name], action: keep, regex: legal-rag-rewriter }
+      - { source_labels: [__meta_kubernetes_pod_container_port_name], action: keep, regex: http }
+      - { source_labels: [__meta_kubernetes_pod_phase], action: keep, regex: Running }
+      - { source_labels: [__meta_kubernetes_namespace], target_label: namespace }
+      - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }
+      - { source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_version], target_label: model_version }
+  {{- end }}
+
   # CPU/RAM/mạng của mọi container (cAdvisor trong kubelet), đọc qua API server
   - job_name: cadvisor
     scheme: https

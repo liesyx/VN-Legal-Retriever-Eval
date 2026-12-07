@@ -203,17 +203,23 @@ def check_telemetry(api, qr, question):
     # 👍/👎: /ask trả trace_id -> giao diện gửi lại cùng phiếu; phiếu thành metric + log có vote/ask_trace_id
     with TestClient(api.app) as c:
         api.STATE["http"] = httpx.AsyncClient(transport=httpx.MockTransport(
-            lambda req: httpx.Response(200, json={"ok": True, "answer": "x [1]", "sources": []})))
+            lambda req: httpx.Response(200, json={"ok": True, "answer": "x [1]", "sources": [], "rewrite_source": "qwen"})))
         tid = c.post("/ask", headers={"X-Forwarded-For": "8.8.8.8"}, json={"question": question}).json()["trace_id"]
         assert len(tid) == 32
-        fb = {"vote": "down", "trace_id": tid, "question": question, "sources": ["k1", "k2"]}
+        fb = {"vote": "down", "trace_id": tid, "question": question, "sources": ["k1", "k2"],
+              "follow_up": False, "title": "Tiêu đề model viết", "rewrite_source": "qwen"}
         assert c.post("/feedback", headers={"X-Forwarded-For": "8.8.8.8"}, json=fb).status_code == 204
         assert c.post("/feedback", json={**fb, "vote": "meh"}).status_code == 422
         assert c.post("/feedback", json={**fb, "trace_id": "không-phải-hex"}).status_code == 422
     rec = next(r.log_record for r in logs.get_finished_logs() if str(r.log_record.body).startswith("feedback down"))
     assert rec.attributes["vote"] == "down" and rec.attributes["ask_trace_id"] == tid and rec.attributes["sources"] == "k1,k2"
+    # vòng phản hồi của Qwen: lượt 1 + tiêu đề model viết -> mlops.feedback export-titles lọc | follow_up="false"
+    assert rec.attributes["follow_up"] == "false" and rec.attributes["title"] == "Tiêu đề model viết" and rec.attributes["rewrite_source"] == "qwen"
     m = generate_latest().decode()
-    assert 'legal_feedback_total{vote="down"} 1.0' in m and "legal_dense_top1_score_count" in m
+    assert 'legal_feedback_total{source="qwen",turn="first",vote="down"} 1.0' in m and "legal_dense_top1_score_count" in m
+    assert 'legal_rewrite_total{source="qwen",turn="first"} 1.0' in m, [l for l in m.splitlines() if "rewrite" in l]
+    assert 'legal_rewrite_total{source="unknown",turn="first"}' in m             # n8n cũ chưa trả rewrite_source
+    assert 'legal_ask_by_rewrite_seconds_count{source="qwen",turn="first"} 1.0' in m
     print(f"✓ telemetry: {len(got)} span cùng 1 trace (/ask → n8n → /search → embed/qdrant/rerank), log có trace_id, metrics có số liệu")
 
 

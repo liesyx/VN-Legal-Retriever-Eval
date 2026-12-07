@@ -26,6 +26,7 @@ COPY tests/ tests/
 RUN pip install -r pipeline/requirements.txt \
  && python -m tests.test_all \
  && python -m tests.test_rewrite \
+ && python -m tests.test_rewriter_gate \
  && python -c "import torch, sentence_transformers, prod.app; print('torch', torch.__version__)"
 
 FROM base AS runtime

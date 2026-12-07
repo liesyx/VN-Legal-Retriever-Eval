@@ -48,6 +48,31 @@ ask:
   allowedOrigins: https://legal.oci.lexsy.pro.vn,http://localhost:5500
   perMinute: 10
 
+# MODEL VIẾT LẠI CÂU HỎI (Qwen2.5-1.5B LoRA, GGUF Q4) — docs/QWEN_REWRITER.md
+# n8n gọi cho câu hỏi lượt 1; câu hỏi tiếp (có lịch sử) vẫn đi LLM API. Qwen lỗi/chậm -> n8n chuyển sang API.
+# Model do notebook kaggle/legal_rag_rewrite.ipynb (PUBLISH=True) đẩy lên s3://<bucket>/<modelPrefix>/<version>/
+#   model.gguf + manifest.json (sha256 dùng làm vân tay trong MLflow). Lên bản mới / quay lại = đổi version, push.
+rewriter:
+  enabled: false                      # bật khi MinIO đã có model + Secret có REWRITER_API_KEY
+  version: v1
+  modelPrefix: models/qwen-rewriter
+  image: ghcr.io/ggml-org/llama.cpp:server   # nên ghim một bản build cố định, vd. ghcr.io/ggml-org/llama.cpp:server-b6xxx
+  nodePort: 30086                     # Coolify: rewriter.oci.lexsy.pro.vn -> http://10.0.0.47:30086 (n8n ở ngoài cụm)
+  threads: 2                          # = số CPU của node
+  ctxSize: 2048                       # prompt ngắn (~600 token) + 48 token đầu ra
+  resources:
+    requests: { cpu: 500m, memory: 1536Mi }
+    limits: { cpu: "2", memory: 2Gi }
+  # Cổng chất lượng (templates/rewriter-gate.yaml): offline (notebook) phải ĐẠT trong MLflow + smoke test trên CPU cụm
+  gate:
+    enabled: true
+    smokeQuestions: 30                # số câu dev viết lại trên CPU của cụm
+    maxP95Seconds: 6                  # n8n đặt timeout 8 s cho Qwen; vượt mức này thì phần lớn câu sẽ rơi sang API
+    minFormatRate: 0.95               # tỉ lệ câu ra "Tiêu đề: ..." 3–30 từ
+    timeoutSeconds: 1200
+    experiment: legal-rag-rewrite     # MLflow (cùng server với quality.mlflow.uri)
+    model: legal-rag-rewriter         # Model Registry: candidate (notebook) -> champion (sau deploy)
+
 # Giao diện web: Coolify route https://legal.oci.lexsy.pro.vn -> http://10.0.0.47:30082
 web:
   enabled: true

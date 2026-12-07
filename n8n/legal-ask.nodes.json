@@ -2,6 +2,28 @@
  "workflow": "Legal RAG prod – hỏi đáp (LLM n8n + API /search)",
  "workflowId": "j6uq2ajuwgCYAfKa",
  "note": "Tham số các node đã sửa ngày 08/11/2026 (bản đang chạy). Model: deepseek-v4-flash qua proxy OpenAI-compatible, options.extraBody = {\"thinking\": {\"type\": \"disabled\"}}. Proxy bỏ system message nên mọi hướng dẫn nằm trong text.",
+ "note_rewriter": "Cập nhật cho model viết lại câu hỏi (docs/QWEN_REWRITER.md): câu hỏi lượt 1 -> Qwen (llama.cpp trên k3s), câu hỏi tiếp -> LLM API như cũ; Qwen lỗi / quá 8 s / sai định dạng -> LLM API. File này chỉ lưu tham số node; nối dây và cài đặt node làm trong n8n theo 'wiring' và 'node_settings'.",
+ "wiring": [
+  "Chuẩn hoá câu hỏi -> Có lịch sử?",
+  "Có lịch sử? (true)  -> Viết lại câu hỏi            [LLM API, prompt 2 dòng, như cũ]",
+  "Có lịch sử? (false) -> Viết lại (Qwen)",
+  "Qwen (llama.cpp) --ai_languageModel--> Viết lại (Qwen)",
+  "Viết lại (Qwen) (success) -> Qwen đúng định dạng?",
+  "Viết lại (Qwen) (error)   -> Viết lại câu hỏi      [Qwen sập / quá 8 s]",
+  "Qwen đúng định dạng? (true)  -> Câu hỏi ngắn",
+  "Qwen đúng định dạng? (false) -> Viết lại câu hỏi",
+  "Viết lại câu hỏi -> Câu hỏi ngắn                    [như cũ; phần sau giữ nguyên]"
+ ],
+ "node_settings": {
+  "Viết lại (Qwen)": {
+   "onError": "continueErrorOutput",
+   "retryOnFail": false
+  },
+  "Qwen (llama.cpp)": {
+   "node": "OpenAI Chat Model",
+   "credential": "OpenAI API 'legal-rag rewriter': Base URL https://rewriter.oci.lexsy.pro.vn/v1, API Key = REWRITER_API_KEY (Secret legal-rag-secrets)"
+  }
+ },
  "nodes": {
   "Chuẩn hoá câu hỏi": {
    "assignments": {
@@ -31,6 +53,68 @@
       "value": "={{ (() => { const h = $json.body?.history ?? $json.history; return (Array.isArray(h) ? h : []).slice(-4).map(t => ({ q: String(t?.q ?? '').trim().slice(0, 2000), a: String(t?.a ?? '').trim().slice(0, 1500) })).filter(t => t.q); })().map((t, i) => 'Lượt ' + (i + 1) + '\\nNgười hỏi: ' + t.q + (t.a ? '\\nTrợ lý: ' + t.a : '')).join('\\n\\n') }}"
      }
     ]
+   },
+   "options": {}
+  },
+  "Có lịch sử?": {
+   "conditions": {
+    "options": {
+     "caseSensitive": true,
+     "leftValue": "",
+     "typeValidation": "loose"
+    },
+    "conditions": [
+     {
+      "id": "has_history",
+      "leftValue": "={{ $json.history.length }}",
+      "rightValue": 0,
+      "operator": {
+       "type": "number",
+       "operation": "gt"
+      }
+     }
+    ],
+    "combinator": "and"
+   },
+   "options": {}
+  },
+  "Viết lại (Qwen)": {
+   "promptType": "define",
+   "text": "={{ \"Viết tiêu đề 5–15 từ nêu vấn đề pháp lý chính của câu hỏi sau, dùng thuật ngữ pháp lý; bỏ tên người, số tiền, ngày tháng; không nêu tên, số hiệu hay năm của văn bản luật.\\n\\nCâu hỏi: \" + (() => { const s = String($json.question ?? '').replace(/\\s+/g, ' ').trim(); if (s.length <= 2000) return s; const c = s.slice(0, 2000); const i = c.lastIndexOf(' '); return (i >= 0 ? c.slice(0, i) : c) + ' …'; })() }}",
+   "messages": {
+    "messageValues": []
+   },
+   "batching": {}
+  },
+  "Qwen (llama.cpp)": {
+   "model": "qwen-rewriter",
+   "options": {
+    "temperature": 0,
+    "maxTokens": 48,
+    "timeout": 8000,
+    "maxRetries": 0
+   }
+  },
+  "Qwen đúng định dạng?": {
+   "conditions": {
+    "options": {
+     "caseSensitive": true,
+     "leftValue": "",
+     "typeValidation": "loose"
+    },
+    "conditions": [
+     {
+      "id": "fmt",
+      "leftValue": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; return n >= 3 && n <= 30; })() }}",
+      "rightValue": "",
+      "operator": {
+       "type": "boolean",
+       "operation": "true",
+       "singleValue": true
+      }
+     }
+    ],
+    "combinator": "and"
    },
    "options": {}
   },
@@ -91,6 +175,12 @@
       "name": "rerank_query",
       "type": "string",
       "value": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; return (n >= 3 && n <= 30) ? t : ''; })() }}"
+     },
+     {
+      "id": "src",
+      "name": "rewrite_source",
+      "type": "string",
+      "value": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; if (!(n >= 3 && n <= 30)) return 'none'; return $('Viết lại câu hỏi').isExecuted ? 'api' : 'qwen'; })() }}"
      }
     ]
    },
@@ -163,6 +253,18 @@
       "name": "rewrite",
       "type": "string",
       "value": "={{ $('Câu hỏi ngắn').item.json.rerank_query ? 'llm' : 'api-fallback' }}"
+     },
+     {
+      "id": "rws",
+      "name": "rewrite_source",
+      "type": "string",
+      "value": "={{ $('Câu hỏi ngắn').item.json.rewrite_source }}"
+     },
+     {
+      "id": "fu",
+      "name": "is_follow_up",
+      "type": "boolean",
+      "value": "={{ $('Câu hỏi ngắn').item.json.is_follow_up }}"
      },
      {
       "id": "timings",

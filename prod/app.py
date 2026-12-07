@@ -5,7 +5,8 @@ Env: QDRANT_URL, QDRANT_API_KEY, QDRANT_COLLECTION, BM25_VOCAB, EMB_MODEL, RERAN
      + biến telemetry (OTEL_EXPORTER_OTLP_*_ENDPOINT, METRICS_PORT): xem prod/telemetry.py
 POST /ask     (giao diện web)   {"question": "...", "k": 5, "history": [{"q": "...", "a": "..."}]}
               -> chuyển sang n8n (LLM ghép câu hỏi tiếp với lịch sử thành câu hỏi đầy đủ, tìm, trả lời), trả nguyên kết quả
-POST /feedback (giao diện web)  {"trace_id": "...", "vote": "up"|"down", "question": "...", "sources": ["key", ...]}
+POST /feedback (giao diện web)  {"trace_id": "...", "vote": "up"|"down", "question": "...", "sources": ["key", ...],
+                                "follow_up": false, "title": "...", "rewrite_source": "qwen"|"api"|"none"}
 POST /search  (n8n, X-API-Key)  {"question": "...", "rerank_query": "...", "k": 8, "max_chars": 2500}
 GET  /health
 """
@@ -139,12 +140,22 @@ async def ask(q: Ask):
         log.error("n8n trả %d", r.status_code)
         raise HTTPException(502, f"Dịch vụ trả lời lỗi {r.status_code}")
     data = r.json()
-    ctx = trace.get_current_span().get_span_context()
+    dt = time.perf_counter() - t0
+    turn = "follow" if q.history else "first"
+    source = str(data.get("rewrite_source") or "")
+    source = source if source in tm.REWRITE_SOURCES else "unknown"
+    tm.REWRITE.labels(turn, source).inc()
+    tm.ASK_BY_REWRITE.labels(turn, source).observe(dt)
+    span = trace.get_current_span()
+    span.set_attribute("rewrite.turn", turn)
+    span.set_attribute("rewrite.source", source)
+    ctx = span.get_span_context()
     if ctx.is_valid:
         data["trace_id"] = format(ctx.trace_id, "032x")      # giao diện gửi kèm khi bấm 👍/👎 -> tra lại trace + log
     tm.ASK.labels("ok" if data.get("ok") else "no_answer").inc()
-    log.info("ask %d ký tự, %d lượt trước -> %s, %d nguồn, n8n %.1f s", len(q.question), len(q.history),
-             "ok" if data.get("ok") else "không trả lời", len(data.get("sources") or []), time.perf_counter() - t0)
+    log.info("ask %d ký tự, %d lượt trước -> %s, %d nguồn, viết lại: %s, n8n %.1f s", len(q.question), len(q.history),
+             "ok" if data.get("ok") else "không trả lời", len(data.get("sources") or []), source, dt,
+             extra={"rewrite_source": source, "turn": turn})
     return data
 
 
@@ -156,14 +167,19 @@ class Feedback(BaseModel):
     standalone: str = Field("", max_length=2000)   # câu hỏi đầy đủ sau khi ghép lịch sử (câu hỏi tiếp); dùng khi gán nhãn
     sources: list[str] = Field(default_factory=list, max_length=20)
     comment: str = Field("", max_length=500)
+    follow_up: bool = False                        # câu hỏi tiếp (có lịch sử) hay lượt 1
+    title: str = Field("", max_length=300)         # tiêu đề model viết lại (rerank_query) -> sửa làm dữ liệu train Qwen
+    rewrite_source: str = Field("", max_length=20)
 
 
 @app.post("/feedback", status_code=204)
 def feedback(f: Feedback, request: Request):
     if not _limit(FB_HITS, request, 30):
         raise HTTPException(429, "Quá nhiều phản hồi")
-    tm.FEEDBACK.labels(f.vote).inc()
-    # extra -> thuộc tính OTLP -> structured metadata trong Loki: lọc được bằng | vote="down"
+    source = f.rewrite_source if f.rewrite_source in tm.REWRITE_SOURCES else "unknown"
+    tm.FEEDBACK.labels(f.vote, "follow" if f.follow_up else "first", source).inc()
+    # extra -> thuộc tính OTLP -> structured metadata trong Loki: lọc được bằng | vote="down" | follow_up="false"
     log.info("feedback %s: %s", f.vote, f.question[:200].replace("\n", " "),
              extra={"vote": f.vote, "ask_trace_id": f.trace_id or "", "question": f.question, "standalone": f.standalone,
-                    "sources": ",".join(x[:120] for x in f.sources), "comment": f.comment})
+                    "sources": ",".join(x[:120] for x in f.sources), "comment": f.comment,
+                    "follow_up": "true" if f.follow_up else "false", "title": f.title, "rewrite_source": source})

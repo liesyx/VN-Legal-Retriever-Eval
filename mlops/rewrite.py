@@ -168,13 +168,28 @@ def max_similarity(texts: list[str], refs: list[str]) -> tuple[np.ndarray, np.nd
 
 
 # ---------- dữ liệu huấn luyện ----------
+def read_feedback_titles(paths: Iterable) -> list[dict]:
+    """File do `python -m mlops.feedback export-titles` xuất ra, người vận hành đã điền "target" (tiêu đề đúng).
+    -> [{item_id, question, target}] chỉ những dòng đã điền; trùng câu hỏi thì lấy dòng sau cùng."""
+    out = {}
+    for p in paths:
+        for r in read_jsonl(p):
+            q = re.sub(r"\s+", " ", str(r.get("question") or "")).strip()
+            t = str(r.get("target") or "").strip()
+            if q and t:
+                out[q] = {"item_id": str(r.get("item_id") or f"fb-{len(out)}"), "question": q, "target": t}
+    return list(out.values())
+
+
 def build_pairs(qa, exclude_ids: Iterable, ref_questions: list[str], *, sim_threshold: float = 0.80,
                 min_question_chars: int = 20, val_frac: float = 0.10, seed: int = 0,
-                similarity: Callable[[list, list], tuple] | None = None):
+                similarity: Callable[[list, list], tuple] | None = None, extra: list[dict] | None = None):
     """qa: DataFrame (item_id, question_text, title) của bộ hỏi đáp.
     exclude_ids: item_id của bộ câu hỏi chuẩn (dev + test) -> bỏ.
     ref_questions: câu hỏi của bộ câu hỏi chuẩn -> bỏ câu huấn luyện gần trùng (cosine >= sim_threshold).
     similarity: hàm (texts, refs) -> (điểm, chỉ số), mặc định max_similarity; notebook có thể truyền bản dùng embedding.
+    extra: cặp từ phản hồi 👎 đã sửa tiêu đề (read_feedback_titles) -> luôn vào train, qua cùng bộ lọc (làm sạch tiêu
+           đề, bỏ câu gần trùng bộ câu hỏi chuẩn: câu 👎 đã được ghép vào golden_v2 thì không được dùng để train).
     -> (train, val, stats); train/val là DataFrame (item_id, question, target)."""
     import pandas as pd
     ex = {str(i) for i in exclude_ids}
@@ -199,6 +214,15 @@ def build_pairs(qa, exclude_ids: Iterable, ref_questions: list[str], *, sim_thre
     is_val = np.random.default_rng(seed).random(len(d)) < val_frac
     cols = ["item_id", "question", "target", "max_sim_to_golden"]
     train, val = d.loc[~is_val, cols].reset_index(drop=True), d.loc[is_val, cols].reset_index(drop=True)
+    if extra:
+        e = pd.DataFrame(extra)
+        e = e.assign(item_id=e.item_id.astype(str), target=e.target.map(clean_title))
+        e = e[(e.target != "") & ~e.item_id.isin(ex) & (e.question.str.len() >= min_question_chars)]
+        e = e[~e.question.isin(set(train.question) | set(val.question))]
+        esim, _ = (similarity or max_similarity)(e.question.tolist(), list(ref_questions)) if len(e) else (np.zeros(0), None)
+        e = e.assign(max_sim_to_golden=np.round(esim, 4))[esim < sim_threshold]
+        st["feedback_rows"], st["feedback_used"] = len(extra), len(e)
+        train = pd.concat([train, e[cols]], ignore_index=True)
     st.update(train=len(train), val=len(val), sim_threshold=sim_threshold)
     return train, val, st
 

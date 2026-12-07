@@ -18,6 +18,11 @@ prometheus:
   retention: 7d
   storage: 5Gi
   scrapeInterval: 30s
+  # Đọc /metrics của model viết lại câu hỏi (llama.cpp cần API key). Tạo tay 1 lần, cùng giá trị REWRITER_API_KEY:
+  #   kubectl -n observability create secret generic rewriter-metrics --from-literal=api-key='<REWRITER_API_KEY>'
+  rewriter:
+    enabled: true
+    secret: rewriter-metrics
   rbac:
     create: false        # ClusterRole nằm trong cluster-rbac.yaml (Jenkins không có quyền cấp cụm); true nếu admin tự helm install
   resources:

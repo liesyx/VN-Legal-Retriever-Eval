@@ -1,0 +1,122 @@
+{{- if .Values.rewriter.enabled }}
+{{- $r := .Values.rewriter }}
+# Model viết lại câu hỏi do nhóm fine-tune (Qwen2.5-1.5B LoRA -> GGUF Q4), phục vụ bằng llama.cpp trên CPU.
+# API OpenAI-compatible (/v1/chat/completions): node "Viết lại (Qwen)" của n8n chỉ cần Base URL + API key.
+# initContainer tải model.gguf của phiên bản rewriter.version từ MinIO (image không chứa model).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-rewriter
+  labels:
+    app.kubernetes.io/name: legal-rag-rewriter
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ $r.version | quote }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: { type: Recreate }      # node 2 CPU: không chạy 2 model cùng lúc; vài giây đổi bản thì n8n tự dùng API
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: legal-rag-rewriter
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: legal-rag-rewriter
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ $r.version | quote }}
+      # Không dùng annotation prometheus.io/scrape: /metrics của llama.cpp cần API key -> job "rewriter" riêng
+      # trong chart observability (Secret rewriter-metrics).
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: fetch-model
+          image: {{ .Values.fetchImage }}
+          command: ["sh", "-ec"]
+          args:
+            - |
+              rclone copyto "s3:$S3_BUCKET/{{ include "legal-rag.rewriterRef" . }}/model.gguf" /models/model.gguf
+              rclone copyto "s3:$S3_BUCKET/{{ include "legal-rag.rewriterRef" . }}/manifest.json" /models/manifest.json
+              test -s /models/model.gguf && cat /models/manifest.json
+          env:
+            {{- include "legal-rag.rcloneEnv" . | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: models, mountPath: /models }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: llama
+          image: {{ $r.image }}
+          args:
+            - --model
+            - /models/model.gguf
+            - --alias
+            - qwen-rewriter
+            - --jinja                   # chat template của Qwen nhúng trong GGUF = đúng định dạng lúc train
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --ctx-size
+            - {{ $r.ctxSize | quote }}
+            - --threads
+            - {{ $r.threads | quote }}
+            - --parallel
+            - "1"                       # một yêu cầu một lúc: RAM ổn định, câu sau xếp hàng (n8n timeout 8 s rồi dùng API)
+            - --n-predict
+            - "48"                      # = rewriter_gate.GEN["max_tokens"]
+            - --metrics
+            - --api-key
+            - $(REWRITER_API_KEY)
+          env:
+            - name: REWRITER_API_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: REWRITER_API_KEY } }
+          ports:
+            - { name: http, containerPort: 8080 }
+          startupProbe:                 # nạp ~1 GB vào RAM
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+          volumeMounts:
+            - { name: models, mountPath: /models, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: models
+          emptyDir: { sizeLimit: 2Gi }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-rewriter
+  labels:
+    app.kubernetes.io/name: legal-rag-rewriter
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: legal-rag-rewriter
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - { name: http, port: 8080, targetPort: http, nodePort: {{ $r.nodePort }} }
+{{- end }}

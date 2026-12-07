@@ -149,7 +149,10 @@ async function ask(question, turn) {
     showUnverified(turn, data.unverified_citations);
     const standalone = String(data.standalone_question || "").trim();
     turn._fb = { trace_id: data.trace_id || null, question, standalone,
-                 sources: (data.sources || []).map((x) => x.key).filter(Boolean) };
+                 sources: (data.sources || []).map((x) => x.key).filter(Boolean),
+                 // lượt 1 hay câu hỏi tiếp, tiêu đề model đã viết, model nào viết: câu 👎 lượt 1 -> sửa tiêu đề -> train lại Qwen
+                 follow_up: (turn._hist || []).length > 0, title: String(data.rerank_query || "").slice(0, 300),
+                 rewrite_source: String(data.rewrite_source || "") };
     if (!turn._done) {                    // gửi lại một lượt đã trả lời thì không thêm lần nữa
       history.push({ q: question, a: forHistory(data.answer) });
       history = history.slice(-MAX_TURNS);

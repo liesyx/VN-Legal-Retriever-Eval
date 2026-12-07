@@ -29,7 +29,14 @@ ASK = Counter("legal_ask_total", "Câu hỏi từ giao diện web theo kết qu�
 N8N = Histogram("legal_n8n_seconds", "Thời gian chờ n8n trả lời (2 lần gọi LLM + /search)", buckets=_SLOW)
 DENSE_TOP1 = Histogram("legal_dense_top1_score", "Cosine của chunk gần nhất với câu hỏi (thấp = câu hỏi lạ / dữ liệu thiếu)",
                        buckets=(0.2, 0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.9))
-FEEDBACK = Counter("legal_feedback_total", "Phản hồi 👍/👎 của người dùng trên giao diện web", ["vote"])
+FEEDBACK = Counter("legal_feedback_total", "Phản hồi 👍/👎 của người dùng trên giao diện web",
+                   ["vote", "turn", "source"])            # turn first|follow, source = ai viết lại câu hỏi (qwen|api|none)
+# Bước "viết lại câu hỏi" trong n8n: lượt 1 -> Qwen (model nhóm fine-tune), Qwen hỏng -> API; lượt 2+ -> API.
+# source: qwen | api | none (không có tiêu đề dùng được -> tìm bằng câu hỏi gốc) | unknown (n8n chưa trả trường này)
+REWRITE = Counter("legal_rewrite_total", "Câu hỏi theo lượt và nguồn viết lại câu hỏi", ["turn", "source"])
+ASK_BY_REWRITE = Histogram("legal_ask_by_rewrite_seconds", "Thời gian chờ n8n theo nguồn viết lại câu hỏi",
+                           ["turn", "source"], buckets=_SLOW)
+REWRITE_SOURCES = {"qwen", "api", "none"}
 INFO = Gauge("legal_info", "Cấu hình đang chạy", ["collection", "rerank", "version"])
 
 

@@ -841,6 +841,393 @@
     }
    ],
    "id": 24
+  },
+  {
+   "type": "row",
+   "title": "Viết lại câu hỏi — Qwen2.5 LoRA (model nhóm fine-tune) · lượt 1 → Qwen, câu hỏi tiếp → LLM API",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 65,
+    "w": 24,
+    "h": 1
+   },
+   "panels": [],
+   "id": 25
+  },
+  {
+   "type": "stat",
+   "title": "Lượt 1 do Qwen viết lại (24 giờ)",
+   "description": "Phần câu hỏi lượt 1 mà model fine-tune phục vụ thành công. Phần còn lại rơi sang LLM API (Qwen lỗi, quá 8 s, sai định dạng).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 66,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.7
+       },
+       {
+        "color": "green",
+        "value": 0.9
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(increase(legal_rewrite_total{turn=\"first\",source=\"qwen\"}[24h])) / clamp_min(sum(increase(legal_rewrite_total{turn=\"first\"}[24h])), 1)"
+    }
+   ],
+   "options": {
+    "colorMode": "background"
+   },
+   "id": 26
+  },
+  {
+   "type": "stat",
+   "title": "Lượt 1 rơi sang API (24 giờ)",
+   "description": "Số câu lượt 1 Qwen không phục vụ được -> LLM API viết lại thay. Tăng đột ngột: xem pod legal-rag-rewriter (Headlamp) và log Job rewriter-gate.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 66,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 10
+       },
+       {
+        "color": "red",
+        "value": 50
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(increase(legal_rewrite_total{turn=\"first\",source=\"api\"}[24h])) or vector(0)"
+    }
+   ],
+   "options": {
+    "colorMode": "background"
+   },
+   "id": 27
+  },
+  {
+   "type": "stat",
+   "title": "Tỉ lệ 👎 — Qwen (7 ngày)",
+   "description": "So với ô bên cạnh: người dùng có chê câu trả lời khi Qwen viết lại nhiều hơn khi API viết lại không (online A/B tự nhiên).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 66,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.2
+       },
+       {
+        "color": "red",
+        "value": 0.3
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(increase(legal_feedback_total{vote=\"down\",source=\"qwen\"}[7d])) / clamp_min(sum(increase(legal_feedback_total{source=\"qwen\"}[7d])), 1)"
+    }
+   ],
+   "options": {
+    "colorMode": "background"
+   },
+   "id": 28
+  },
+  {
+   "type": "stat",
+   "title": "Tỉ lệ 👎 — LLM API (7 ngày)",
+   "description": "Câu có tiêu đề do LLM API viết (câu hỏi tiếp + lượt 1 rơi sang API).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 66,
+    "w": 6,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.2
+       },
+       {
+        "color": "red",
+        "value": 0.3
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(increase(legal_feedback_total{vote=\"down\",source=\"api\"}[7d])) / clamp_min(sum(increase(legal_feedback_total{source=\"api\"}[7d])), 1)"
+    }
+   ],
+   "options": {
+    "colorMode": "background"
+   },
+   "id": 29
+  },
+  {
+   "type": "timeseries",
+   "title": "Viết lại theo lượt và nguồn",
+   "description": "turn: first = lượt 1, follow = câu hỏi tiếp · source: qwen | api | none (không có tiêu đề, tìm bằng câu gốc)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 70,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "fillOpacity": 10,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (turn, source) (increase(legal_rewrite_total[5m]))",
+     "legendFormat": "{{turn}} · {{source}}"
+    }
+   ],
+   "id": 30
+  },
+  {
+   "type": "timeseries",
+   "title": "Thời gian chờ n8n p95 theo nguồn viết lại",
+   "description": "Cả vòng /ask (viết lại + /search + LLM trả lời). Khác biệt giữa qwen và api chủ yếu do bước viết lại.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 70,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "fillOpacity": 10,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le, source) (rate(legal_ask_by_rewrite_seconds_bucket{turn=\"first\"}[15m])))",
+     "legendFormat": "lượt 1 · {{source}}"
+    }
+   ],
+   "id": 31
+  },
+  {
+   "type": "timeseries",
+   "title": "llama.cpp: token/giây",
+   "description": "Tốc độ của model trên CPU (job Prometheus 'rewriter'). Giảm mạnh: node đang thiếu CPU.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 78,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "fillOpacity": 10,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max by (model_version) (llamacpp:predicted_tokens_seconds)",
+     "legendFormat": "sinh · {{model_version}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max by (model_version) (llamacpp:prompt_tokens_seconds)",
+     "legendFormat": "đọc prompt · {{model_version}}"
+    }
+   ],
+   "id": 32
+  },
+  {
+   "type": "timeseries",
+   "title": "llama.cpp: đang xử lý / xếp hàng",
+   "description": "parallel = 1: câu thứ hai phải chờ. Xếp hàng thường xuyên -> nhiều câu quá 8 s rơi sang API.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 78,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "fillOpacity": 10,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(llamacpp:requests_processing)",
+     "legendFormat": "đang xử lý"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(llamacpp:requests_deferred)",
+     "legendFormat": "xếp hàng"
+    }
+   ],
+   "id": 33
   }
  ]
 }

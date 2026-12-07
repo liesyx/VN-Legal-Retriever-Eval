@@ -76,9 +76,16 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /etc/prometheus }
             - { name: data, mountPath: /prometheus }
+            {{- if .Values.prometheus.rewriter.enabled }}
+            - { name: rewriter-key, mountPath: /etc/prometheus-secrets/rewriter, readOnly: true }
+            {{- end }}
       volumes:
         - { name: config, configMap: { name: prometheus } }
         - { name: data, persistentVolumeClaim: { claimName: prometheus } }
+        {{- if .Values.prometheus.rewriter.enabled }}
+        - name: rewriter-key            # optional: chưa tạo Secret thì Prometheus vẫn chạy, chỉ target rewriter báo lỗi
+          secret: { secretName: {{ .Values.prometheus.rewriter.secret }}, optional: true }
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

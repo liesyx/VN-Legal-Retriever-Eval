@@ -79,3 +79,36 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - name: MLFLOW_TRACKING_PASSWORD
   valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: MLFLOW_TRACKING_PASSWORD, optional: true } }
 {{- end }}
+
+{{/* rclone đọc MinIO (user chỉ đọc trong Secret) — dùng cho model viết lại câu hỏi */}}
+{{- define "legal-rag.rcloneEnv" -}}
+- { name: S3_BUCKET, value: {{ .Values.s3.bucket | quote }} }
+- { name: HOME, value: /tmp }
+- { name: RCLONE_CONFIG_S3_TYPE, value: s3 }
+- { name: RCLONE_CONFIG_S3_PROVIDER, value: Minio }
+- { name: RCLONE_CONFIG_S3_ENDPOINT, value: {{ .Values.s3.endpoint | quote }} }
+- name: RCLONE_CONFIG_S3_ACCESS_KEY_ID
+  valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: S3_ACCESS_KEY } }
+- name: RCLONE_CONFIG_S3_SECRET_ACCESS_KEY
+  valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: S3_SECRET_KEY } }
+{{- end }}
+
+{{- define "legal-rag.rewriterRef" -}}
+{{ .Values.rewriter.modelPrefix }}/{{ .Values.rewriter.version }}
+{{- end }}
+
+{{/* Biến cho mlops.rewriter_gate (check / smoke / promote) */}}
+{{- define "legal-rag.rewriterGateEnv" -}}
+{{- $g := .Values.rewriter.gate -}}
+- { name: REWRITER_MODEL_REF, value: {{ include "legal-rag.rewriterRef" . | quote }} }
+- { name: GOLDEN_REF, value: {{ .Values.quality.golden | quote }} }
+- { name: REWRITER_MAX_P95, value: {{ $g.maxP95Seconds | quote }} }
+- { name: REWRITER_MIN_FORMAT, value: {{ $g.minFormatRate | quote }} }
+- { name: MLFLOW_TRACKING_URI, value: {{ .Values.quality.mlflow.uri | quote }} }
+- { name: MLFLOW_REWRITER_EXPERIMENT, value: {{ $g.experiment | quote }} }
+- { name: MLFLOW_REWRITER_MODEL, value: {{ $g.model | quote }} }
+- name: MLFLOW_TRACKING_USERNAME
+  valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: MLFLOW_TRACKING_USERNAME, optional: true } }
+- name: MLFLOW_TRACKING_PASSWORD
+  valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: MLFLOW_TRACKING_PASSWORD, optional: true } }
+{{- end }}

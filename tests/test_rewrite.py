@@ -23,6 +23,38 @@ def test_prompt_matches_n8n():
     assert rw.n8n_prompt(" Hỏi gì? ").endswith("\n\n=====\n\nCÂU HỎI MỚI:\nHỏi gì?")
 
 
+def test_prompt_matches_n8n_qwen():
+    """Node "Viết lại (Qwen)" phải gửi đúng prompt lúc train (sft_prompt), nếu không model fine-tune nhận đầu vào lạ."""
+    node = json.loads((ROOT / "n8n/legal-ask.nodes.json").read_text(encoding="utf-8"))["nodes"]["Viết lại (Qwen)"]["text"]
+    lit = re.match(r'=\{\{ (".*?(?<!\\)") \+ ', node, re.S).group(1)
+    assert json.loads(lit) == rw.SFT_INSTRUCTION.format(question=""), "prompt Qwen trong n8n khác SFT_INSTRUCTION"
+    assert "lastIndexOf(' ')" in node and str(rw.MAX_INPUT_CHARS) in node and "' …'" in node      # = rw.clip
+
+
+def test_feedback_pairs():
+    """Câu 👎 lượt 1 đã sửa tiêu đề -> vào train; câu đã ghép vào bộ câu hỏi chuẩn (golden_v2) thì không."""
+    import pandas as pd
+    import tempfile
+    from pathlib import Path
+    qa = pd.DataFrame({"item_id": ["1", "2", "3"], "title": ["Thủ tục ly hôn đơn phương theo Luật Hôn nhân và gia đình 2014"] * 3,
+                       "question_text": [f"Tôi muốn ly hôn mà chồng không đồng ý thì làm sao hả luật sư {i}?" for i in range(3)]})
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "feedback_titles_v2.jsonl"
+        rw.write_jsonl([{"item_id": "fb-a", "question": "Hàng xóm xây nhà lấn sang đất nhà tôi hơn nửa mét, tôi phải làm gì?",
+                         "title": "Xây nhà", "target": "Xử lý tranh chấp đất do hàng xóm xây lấn"},
+                        {"item_id": "fb-b", "question": "Công ty nợ lương ba tháng rồi không trả thì tôi kiện ở đâu được?",
+                         "title": "", "target": ""},                                     # chưa sửa -> bỏ
+                        {"item_id": "fb-c", "question": "Câu này đã vào bộ câu hỏi chuẩn golden v2 rồi nên không train",
+                         "title": "x", "target": "Câu hỏi đã nằm trong bộ chuẩn"}], f)
+        extra = rw.read_feedback_titles([f])
+        assert [e["item_id"] for e in extra] == ["fb-a", "fb-c"]
+        train, val, st = rw.build_pairs(qa, [], ["Câu này đã vào bộ câu hỏi chuẩn golden v2 rồi nên không train"],
+                                        val_frac=0.0, extra=extra)
+    assert "fb-a" in set(train.item_id) and "fb-c" not in set(train.item_id), train
+    assert train.set_index("item_id").target["fb-a"] == "Xử lý tranh chấp đất do hàng xóm xây lấn"
+    assert st["feedback_rows"] == 2 and st["feedback_used"] == 1, st
+
+
 def test_parse_rewrite():
     ok = "Câu hỏi đầy đủ: -\nTiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con"
     assert rw.parse_rewrite(ok) == "Đòi lại quyền sử dụng đất đã tặng cho con"
