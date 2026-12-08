@@ -53,7 +53,7 @@ ask:
 # Model do notebook kaggle/legal_rag_rewrite.ipynb (PUBLISH=True) đẩy lên s3://<bucket>/<modelPrefix>/<version>/
 #   model.gguf + manifest.json (sha256 dùng làm vân tay trong MLflow). Lên bản mới / quay lại = đổi version, push.
 rewriter:
-  enabled: false                      # bật khi MinIO đã có model + Secret có REWRITER_API_KEY
+  enabled: true                       # bật khi MinIO đã có model + Secret có REWRITER_API_KEY
   version: v1
   modelPrefix: models/qwen-rewriter
   image: ghcr.io/ggml-org/llama.cpp:server   # nên ghim một bản build cố định, vd. ghcr.io/ggml-org/llama.cpp:server-b6xxx

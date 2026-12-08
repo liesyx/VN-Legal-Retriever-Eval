@@ -44,9 +44,12 @@ for k in ["MLFLOW_TRACKING_URI", "MLFLOW_TRACKING_USERNAME", "MLFLOW_TRACKING_PA
     if v:
         os.environ[k] = v
 SRC, _gh = "/tmp/legal_rag", secret("GITHUB_TOKEN")
+_url = REPO.replace("https://", f"https://x-access-token:{_gh}@") if _gh else REPO
 if not os.path.exists(SRC):
-    subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", BRANCH,
-                    REPO.replace("https://", f"https://x-access-token:{_gh}@") if _gh else REPO, SRC], check=True)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", BRANCH, _url, SRC], check=True)
+else:                                     # bản clone từ lần chạy trước trong cùng phiên: kéo code mới nhất của nhánh
+    subprocess.run(["git", "-C", SRC, "fetch", "-q", "--depth", "1", _url, BRANCH], check=True)
+    subprocess.run(["git", "-C", SRC, "reset", "-q", "--hard", "FETCH_HEAD"], check=True)
 COMMIT = subprocess.run(["git", "-C", SRC, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 sys.path.insert(0, SRC)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "peft>=0.12", "boto3"], check=True)
@@ -80,8 +83,25 @@ _adapter_base = json.loads((BEST_CKPT / "adapter_config.json").read_text()).get(
 assert _adapter_base.rstrip("/").endswith(BASE_MODEL.split("/")[-1]), f"adapter train trên {_adapter_base}, không phải {BASE_MODEL}"
 
 _idx = [Path(p).parent for p in find("manifest.json") if Path(p).parent.joinpath("chunks.parquet").exists()]
-assert _idx, "không thấy index (manifest.json + chunks.parquet) -> Add Input Output notebook build hoặc version có out/index"
-INDEX = _idx[0]
+if _idx:
+    INDEX = _idx[0]
+else:
+    # Notebook train dùng index từ Input nên không lưu vào Output -> dựng lại đúng revision dataset/model của lần train
+    # (cùng code pipeline.embed như notebook build). ~35 phút trên GPU; dựng xong nằm ở /kaggle/working/out/index,
+    # Save Version để lần sau Add Input dùng lại.
+    assert torch.cuda.is_available(), "không có index trong Input và chưa bật GPU: Settings -> Accelerator -> GPU T4 x2"
+    from datasets import load_dataset
+    from tqdm.auto import tqdm
+    from pipeline.embed import IndexConfig, build_index
+    INDEX = OUT / "index"
+    if not (INDEX / "chunks.parquet").exists():
+        icfg = IndexConfig()
+        _drev, _mrev = TRAIN_SUMMARY.get("dataset_rev"), TRAIN_SUMMARY.get("model_rev")
+        assert _drev and _mrev, "summary.json không có dataset_rev/model_rev -> Add Input Output notebook build"
+        print(f"không có index trong Input -> dựng lại (dataset {_drev[:7]}, model {_mrev[:7]}, ~35 phút)…")
+        _df = load_dataset(icfg.dataset_id, icfg.dataset_cfg, split="train", revision=_drev).to_pandas()
+        build_index(_df, INDEX, icfg, dataset_rev=_drev, model_rev=_mrev, progress=tqdm)
+        del _df; gc.collect(); torch.cuda.empty_cache()
 _gold = find(f"golden_v{GOLDEN_VERSION}.jsonl.gz")
 assert _gold, f"không thấy golden_v{GOLDEN_VERSION}.jsonl.gz trong Input"
 ALL = gs.load(_gold[0], split=None)

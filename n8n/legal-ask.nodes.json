@@ -9,9 +9,10 @@
   "Có lịch sử? (false) -> Viết lại (Qwen)",
   "Qwen (llama.cpp) --ai_languageModel--> Viết lại (Qwen)",
   "Viết lại (Qwen) (success) -> Qwen đúng định dạng?",
-  "Viết lại (Qwen) (error)   -> Viết lại câu hỏi      [Qwen sập / quá 8 s]",
+  "Viết lại (Qwen) (error)   -> Lấy lại câu hỏi      [Qwen sập / quá 8 s]",
   "Qwen đúng định dạng? (true)  -> Câu hỏi ngắn",
-  "Qwen đúng định dạng? (false) -> Viết lại câu hỏi",
+  "Qwen đúng định dạng? (false) -> Lấy lại câu hỏi",
+  "Lấy lại câu hỏi -> Viết lại câu hỏi              [prompt API đọc $json.question/history_text: phải trả lại đầu vào gốc, không phải output Qwen]",
   "Viết lại câu hỏi -> Câu hỏi ngắn                    [như cũ; phần sau giữ nguyên]"
  ],
  "node_settings": {
@@ -115,6 +116,37 @@
      }
     ],
     "combinator": "and"
+   },
+   "options": {}
+  },
+  "Lấy lại câu hỏi": {
+   "assignments": {
+    "assignments": [
+     {
+      "id": "q",
+      "name": "question",
+      "type": "string",
+      "value": "={{ $('Chuẩn hoá câu hỏi').first().json.question }}"
+     },
+     {
+      "id": "k",
+      "name": "k",
+      "type": "number",
+      "value": "={{ $('Chuẩn hoá câu hỏi').first().json.k }}"
+     },
+     {
+      "id": "h",
+      "name": "history",
+      "type": "array",
+      "value": "={{ $('Chuẩn hoá câu hỏi').first().json.history }}"
+     },
+     {
+      "id": "ht",
+      "name": "history_text",
+      "type": "string",
+      "value": "={{ $('Chuẩn hoá câu hỏi').first().json.history_text }}"
+     }
+    ]
    },
    "options": {}
   },
