@@ -23,6 +23,8 @@ COPY mlops/ mlops/
 FROM base AS test
 COPY pipeline/ pipeline/
 COPY tests/ tests/
+# test_rewrite so prompt Python với prompt của node n8n
+COPY n8n/legal-ask.nodes.json n8n/legal-ask.nodes.json
 RUN pip install -r pipeline/requirements.txt \
  && python -m tests.test_all \
  && python -m tests.test_rewrite \

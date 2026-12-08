@@ -4,5 +4,6 @@
 !mlops/**
 !pipeline/**
 !tests/**
+!n8n/legal-ask.nodes.json
 **/__pycache__
 **/.env
