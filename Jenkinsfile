@@ -156,12 +156,17 @@ pipeline {
               --namespace $NAMESPACE \
               --set image.repository=$IMAGE --set image.tag=$IMAGE_TAG \
               --atomic --wait --timeout 30m --history-max 10 \
-            || { echo "===== log Job cổng chất lượng ($RELEASE-eval) ====="
-                 kubectl -n $NAMESPACE logs job/$RELEASE-eval --all-containers --tail=80 2>/dev/null \
-                   || echo "(không đọc được log: kubectl -n $NAMESPACE logs job/$RELEASE-eval --all-containers)"
-                 echo "===== log Job cổng model viết lại câu hỏi ($RELEASE-rewriter-gate) ====="
-                 kubectl -n $NAMESPACE logs job/$RELEASE-rewriter-gate --all-containers --tail=60 2>/dev/null \
-                   || echo "(không có hoặc không đọc được: rewriter.enabled=false?)"
+            || { # log từng container: --all-containers báo lỗi cả lệnh nếu có container chưa chạy (init trượt)
+                 for J in eval rewriter-gate; do
+                   POD=$(kubectl -n $NAMESPACE get pods -l job-name=$RELEASE-$J -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+                   echo "===== Job $RELEASE-$J · pod ${POD:-(không có: Job tắt hoặc chưa tạo)} ====="
+                   [ -n "$POD" ] || continue
+                   kubectl -n $NAMESPACE describe pod $POD | grep -E '^  [a-z][a-z-]*:$|State:|Reason:|Exit Code:' || true
+                   for C in $(kubectl -n $NAMESPACE get pod $POD -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
+                     echo "----- container $C"
+                     kubectl -n $NAMESPACE logs $POD -c $C --tail=40 2>&1 || true
+                   done
+                 done
                  exit 1; }
             helm -n $NAMESPACE history $RELEASE --max 5
           '''

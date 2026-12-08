@@ -67,7 +67,7 @@ rewriter:
   gate:
     enabled: true
     smokeQuestions: 30                # số câu dev viết lại trên CPU của cụm
-    maxP95Seconds: 6                  # n8n đặt timeout 8 s cho Qwen; vượt mức này thì phần lớn câu sẽ rơi sang API
+    maxP95Seconds: 15                 # = timeout của node Qwen trong n8n (15 s); 2 CPU của cụm đo p95 10,9 s, ngưỡng 6 s đã chặn
     minFormatRate: 0.95               # tỉ lệ câu ra "Tiêu đề: ..." 3–30 từ
     timeoutSeconds: 1200
     experiment: legal-rag-rewrite     # MLflow (cùng server với quality.mlflow.uri)

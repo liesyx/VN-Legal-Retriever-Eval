@@ -74,7 +74,7 @@ thu thập dữ liệu → train → chọn checkpoint → đóng gói → quali
 │ Web → API /ask → n8n "legal-ask"                                                 │
 │   ├─ Chuẩn hoá câu hỏi                                                           │
 │   ├─ IF có lịch sử?                                         ← node mới           │
-│   │    ├─ KHÔNG → "Viết lại (Qwen)"  rewriter.oci…/v1, timeout 8 s ← node mới    │
+│   │    ├─ KHÔNG → "Viết lại (Qwen)"  rewriter.oci…/v1, timeout 15 s ← node mới    │
 │   │    │           Qwen lỗi / quá giờ / sai format → "Viết lại (API)"            │
 │   │    └─ CÓ    → "Viết lại (API)"   deepseek (giữ nguyên prompt 2 dòng)         │
 │   │                 API lỗi / quá giờ → dùng câu hỏi gốc                         │

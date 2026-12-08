@@ -2,14 +2,14 @@
  "workflow": "Legal RAG prod – hỏi đáp (LLM n8n + API /search)",
  "workflowId": "j6uq2ajuwgCYAfKa",
  "note": "Tham số các node đã sửa ngày 08/11/2026 (bản đang chạy). Model: deepseek-v4-flash qua proxy OpenAI-compatible, options.extraBody = {\"thinking\": {\"type\": \"disabled\"}}. Proxy bỏ system message nên mọi hướng dẫn nằm trong text.",
- "note_rewriter": "Cập nhật cho model viết lại câu hỏi (docs/QWEN_REWRITER.md): câu hỏi lượt 1 -> Qwen (llama.cpp trên k3s), câu hỏi tiếp -> LLM API như cũ; Qwen lỗi / quá 8 s / sai định dạng -> LLM API. File này chỉ lưu tham số node; nối dây và cài đặt node làm trong n8n theo 'wiring' và 'node_settings'.",
+ "note_rewriter": "Cập nhật cho model viết lại câu hỏi (docs/QWEN_REWRITER.md): câu hỏi lượt 1 -> Qwen (llama.cpp trên k3s), câu hỏi tiếp -> LLM API như cũ; Qwen lỗi / quá 15 s / sai định dạng -> LLM API. File này chỉ lưu tham số node; nối dây và cài đặt node làm trong n8n theo 'wiring' và 'node_settings'.",
  "wiring": [
   "Chuẩn hoá câu hỏi -> Có lịch sử?",
   "Có lịch sử? (true)  -> Viết lại câu hỏi            [LLM API, prompt 2 dòng, như cũ]",
   "Có lịch sử? (false) -> Viết lại (Qwen)",
   "Qwen (llama.cpp) --ai_languageModel--> Viết lại (Qwen)",
   "Viết lại (Qwen) (success) -> Qwen đúng định dạng?",
-  "Viết lại (Qwen) (error)   -> Lấy lại câu hỏi      [Qwen sập / quá 8 s]",
+  "Viết lại (Qwen) (error)   -> Lấy lại câu hỏi      [Qwen sập / quá 15 s]",
   "Qwen đúng định dạng? (true)  -> Câu hỏi ngắn",
   "Qwen đúng định dạng? (false) -> Lấy lại câu hỏi",
   "Lấy lại câu hỏi -> Viết lại câu hỏi              [prompt API đọc $json.question/history_text: phải trả lại đầu vào gốc, không phải output Qwen]",
@@ -92,7 +92,7 @@
    "options": {
     "temperature": 0,
     "maxTokens": 48,
-    "timeout": 8000,
+    "timeout": 15000,
     "maxRetries": 0
    }
   },

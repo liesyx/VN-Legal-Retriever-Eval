@@ -71,7 +71,7 @@ spec:
             - --threads
             - {{ $r.threads | quote }}
             - --parallel
-            - "1"                       # một yêu cầu một lúc: RAM ổn định, câu sau xếp hàng (n8n timeout 8 s rồi dùng API)
+            - "1"                       # một yêu cầu một lúc: RAM ổn định, câu sau xếp hàng (n8n timeout 15 s rồi dùng API)
             - --n-predict
             - "48"                      # = rewriter_gate.GEN["max_tokens"]
             - --metrics
