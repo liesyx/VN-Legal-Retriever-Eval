@@ -106,7 +106,7 @@
     "conditions": [
      {
       "id": "fmt",
-      "leftValue": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; return n >= 3 && n <= 30; })() }}",
+      "leftValue": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; return n >= 3 && n <= 30 && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(t); })() }}",
       "rightValue": "",
       "operator": {
        "type": "boolean",
@@ -206,13 +206,13 @@
       "id": "rq",
       "name": "rerank_query",
       "type": "string",
-      "value": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; return (n >= 3 && n <= 30) ? t : ''; })() }}"
+      "value": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; return (n >= 3 && n <= 30 && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(t)) ? t : ''; })() }}"
      },
      {
       "id": "src",
       "name": "rewrite_source",
       "type": "string",
-      "value": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; if (!(n >= 3 && n <= 30)) return 'none'; return $('Viết lại câu hỏi').isExecuted ? 'api' : 'qwen'; })() }}"
+      "value": "={{ (() => { const raw = String($json.text ?? '').trim(); const m = raw.match(/Tiêu đề:\\s*(.+)/i); const t = (m ? m[1] : (raw.includes('Câu hỏi đầy đủ') ? '' : raw.split('\\n')[0])).trim().replace(/^[\"'“”\\s]+|[\"'“”.\\s]+$/g, ''); const n = t.split(/\\s+/).filter(Boolean).length; if (!(n >= 3 && n <= 30) || /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(t)) return 'none'; return $('Viết lại câu hỏi').isExecuted ? 'api' : 'qwen'; })() }}"
      }
     ]
    },

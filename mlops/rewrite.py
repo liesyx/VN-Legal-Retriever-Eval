@@ -90,16 +90,17 @@ def sft_prompt(question: str) -> str:
 # ---------- đọc đầu ra LLM (giống node "Câu hỏi ngắn" của n8n) ----------
 _TITLE = re.compile(r"Tiêu đề:\s*(.+)", re.I)
 _TRIM = re.compile(r"^[\"'“”\s]+|[\"'“”.\s]+$")
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")   # Qwen đôi khi chêm chữ Hán/kana/Hangul
 
 
 def parse_rewrite(text: str) -> str:
-    """Đầu ra LLM -> câu ngắn cho bộ tìm; "" nếu không đọc được hoặc ngoài 3–30 từ (khi đó API dùng main_question)."""
+    """Đầu ra LLM -> câu ngắn cho bộ tìm; "" nếu không đọc được, ngoài 3–30 từ hoặc lẫn chữ Hán/kana/Hangul (khi đó API dùng main_question)."""
     raw = str(text or "").strip()
     m = _TITLE.search(raw)
     t = m.group(1) if m else ("" if "Câu hỏi đầy đủ" in raw else raw.split("\n")[0])
     t = _TRIM.sub("", t.strip())
     n = len(t.split())
-    return t if MIN_WORDS <= n <= MAX_WORDS else ""
+    return t if MIN_WORDS <= n <= MAX_WORDS and not _CJK.search(t) else ""
 
 
 def compose_query(question: str, rewrite: str | None) -> str:

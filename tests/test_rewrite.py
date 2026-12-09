@@ -65,6 +65,7 @@ def test_parse_rewrite():
     assert rw.parse_rewrite("Câu hỏi đầy đủ: -") == ""                        # thiếu dòng tiêu đề
     assert rw.parse_rewrite("Mức cấp dưỡng nuôi con sau ly hôn\nthừa") == "Mức cấp dưỡng nuôi con sau ly hôn"
     assert rw.parse_rewrite("") == "" and rw.parse_rewrite(None) == ""
+    assert rw.parse_rewrite("Tiêu đề: Con mới 2 tuổi được cha mẹ nhận赡养") == ""   # Qwen chêm chữ Hán
 
 
 def test_compose_query():
