@@ -6,13 +6,19 @@ Vòng đời (docs/QWEN_REWRITER.md):
          + MLflow run (experiment legal-rag-rewrite, tag gate=passed) + Model Registry legal-rag-rewriter alias candidate
   Job pre-upgrade của Helm (helm/legal-rag/templates/rewriter-gate.yaml)
       check   MLflow đã có run ĐẠT cho đúng fingerprint (file GGUF + bộ câu hỏi chuẩn + prompt + tham số sinh)?
-              chưa có -> exit 1 -> Helm dừng deploy. Đã qua smoke test CPU trước đó -> ghi --skip, bỏ qua bước sau.
-      smoke   llama.cpp (sidecar trong Job) viết lại N câu dev trên CPU của cụm: p95 và tỉ lệ đúng định dạng.
+              chưa có, hoặc KHÔNG TRA ĐƯỢC MLflow -> exit 1 -> Helm dừng deploy (đóng khi lỗi: không có bằng chứng
+              chất lượng thì không phát hành). Đã qua smoke test CPU trước đó -> ghi --skip, bỏ qua bước sau.
+              Khẩn cấp: REWRITER_GATE_ALLOW_UNVERIFIED=1 (values rewriter.gate.allowUnverified) cho qua khi MLflow
+              sập — chỉ dùng khi biết chắc file GGUF đã đạt cổng offline; Job ghi cảnh báo rõ ràng.
+      smoke   llama.cpp (sidecar trong Job) viết lại N câu dev trên CPU của cụm: p95, tỉ lệ đúng định dạng và tỉ lệ
+              câu viết lại khác nhau (chặn model suy biến trả cùng một tiêu đề cho mọi câu).
               không đạt -> exit 1 -> Helm dừng deploy, production giữ model cũ.
   Job post-upgrade
       promote alias champion -> phiên bản vừa lên production (không bao giờ báo lỗi).
 
-Fingerprint dùng chung cho notebook và Job: describe(manifest, golden_ref, model_ref).
+Fingerprint dùng chung cho notebook và Job: describe(manifest, golden_ref, model_ref, retriever_ref).
+Model viết lại được chấm GIÁN TIẾP qua bộ truy xuất, nên collection của bộ truy xuất là một phần của vân tay:
+đổi data.version (phapdien_vN) -> run cũ không còn khớp -> phải chấm lại model viết lại trên chỉ mục mới.
 """
 from __future__ import annotations
 
@@ -55,10 +61,11 @@ def prompt_sha() -> str:
     return hashlib.sha256(rw.SFT_INSTRUCTION.encode("utf-8")).hexdigest()[:12]
 
 
-def describe(manifest: dict, golden_ref: str, model_ref: str) -> dict:
-    """Những gì quyết định chất lượng: đúng file GGUF (sha256), bộ câu hỏi chuẩn, prompt, tham số sinh."""
+def describe(manifest: dict, golden_ref: str, model_ref: str, retriever_ref: str) -> dict:
+    """Những gì quyết định chất lượng: đúng file GGUF (sha256), bộ truy xuất dùng để chấm (collection), bộ câu hỏi
+    chuẩn, prompt, tham số sinh."""
     return {"model": model_ref, "gguf_sha256": manifest["gguf_sha256"], "base_model": manifest.get("base_model", ""),
-            "quant": manifest.get("quant", ""), "golden": golden_ref, "prompt_sha": prompt_sha(),
+            "quant": manifest.get("quant", ""), "retriever": retriever_ref, "golden": golden_ref, "prompt_sha": prompt_sha(),
             **{f"gen.{k}": v for k, v in GEN.items()}}
 
 
@@ -71,13 +78,15 @@ def make_manifest(gguf_path, *, base_model: str, quant: str, checkpoint: str, ex
 
 # ---------- cổng offline (notebook) ----------
 def decide(s_model: dict, s_original: dict, champion: dict | None, max_drop: float = 0.01,
-           golden: str | None = None) -> tuple[bool, str]:
+           golden: str | None = None, retriever: str | None = None) -> tuple[bool, str]:
     """Đạt khi (1) không kém câu hỏi gốc (viết lại phải có ích) và (2) không tụt quá max_drop so với champion."""
     nd, base = s_model[MAIN], s_original[MAIN]
     if nd < base:
         return False, f"nDCG@10 {nd:.4f} < câu hỏi gốc {base:.4f}: viết lại làm bộ tìm kém đi"
     if champion and golden and champion.get("params", {}).get("golden") not in (None, golden):
         return True, f"nDCG@10 {nd:.4f} ≥ câu gốc {base:.4f} (bộ câu hỏi mới {golden}, champion chấm trên {champion['params']['golden']})"
+    if champion and retriever and champion.get("params", {}).get("retriever") not in (None, retriever):
+        return True, f"nDCG@10 {nd:.4f} ≥ câu gốc {base:.4f} (bộ truy xuất mới {retriever}, champion chấm trên {champion['params']['retriever']})"
     if champion and MAIN in champion.get("metrics", {}):
         ref = champion["metrics"][MAIN]
         if nd < ref - max_drop:
@@ -146,21 +155,34 @@ def publish(desc: dict, s_model: dict, s_original: dict, ok: bool, why: str, *, 
 # ---------- Job deploy: check / smoke / promote ----------
 def _desc_from_env(manifest_path: str) -> dict:
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    return describe(manifest, env("GOLDEN_REF", ""), env("REWRITER_MODEL_REF", ""))
+    return describe(manifest, env("GOLDEN_REF", ""), env("REWRITER_MODEL_REF", ""), env("RETRIEVER_REF", ""))
+
+
+def _allow_unverified() -> bool:
+    return (env("REWRITER_GATE_ALLOW_UNVERIFIED") or "").strip().lower() in ("1", "true", "yes")
+
+
+def _unverified(reason: str) -> int:
+    """MLflow không dùng được: mặc định CHẶN (không có bằng chứng chất lượng offline thì không phát hành)."""
+    if _allow_unverified():
+        log.warning("⚠ %s -> REWRITER_GATE_ALLOW_UNVERIFIED=1: cho qua KHÔNG kiểm chứng chất lượng offline, "
+                    "chỉ còn smoke test CPU. Tắt cờ này ngay khi MLflow hoạt động lại.", reason)
+        return 0
+    log.error("✗ %s -> không xác minh được model đã đạt cổng offline -> dừng deploy, production giữ model cũ.\n"
+              "  Khôi phục MLflow rồi deploy lại (khẩn cấp: rewriter.gate.allowUnverified=true).", reason)
+    return 1
 
 
 def cmd_check(a) -> int:
     desc = _desc_from_env(a.manifest)
     fp = fingerprint(desc)
     ml = _ml()
-    try:
-        run = find_passed(ml, fp) if ml else None
-    except Exception as e:                                   # MLflow sập: vẫn smoke test trên CPU, không chặn vì MLflow
-        log.warning("không tra được MLflow (%r) -> chỉ chạy smoke test trên CPU", e)
-        return 0
     if ml is None:
-        log.warning("không có MLflow -> chỉ chạy smoke test trên CPU")
-        return 0
+        return _unverified("không có MLflow")
+    try:
+        run = find_passed(ml, fp)
+    except Exception as e:
+        return _unverified(f"không tra được MLflow ({e!r})")
     if not run:
         log.error("✗ model %s (fingerprint %s) chưa có run ĐẠT trong MLflow experiment %s.\n"
                   "  Chạy kaggle/legal_rag_rewrite.ipynb với PUBLISH=True cho đúng phiên bản này rồi deploy lại.\n  %s",
@@ -197,18 +219,24 @@ def smoke(base_url: str, questions: list[str], api_key: str = "", timeout: float
     call(questions[0])                                       # câu đầu nạp model vào RAM: không tính
     recs = [call(q) for q in questions]
     sec = np.array([r["seconds"] for r in recs if "error" not in r] or [float("inf")])
+    titles = [" ".join(r["rewrite"].lower().split()) for r in recs if r.get("rewrite")]
     return {"n": len(recs), "errors": sum("error" in r for r in recs),
             "format_rate": round(float(np.mean([bool(r.get("rewrite")) for r in recs])), 4),
+            "distinct_rate": round(len(set(titles)) / max(1, len(recs)), 4),
             "p50_s": round(float(np.percentile(sec, 50)), 3), "p95_s": round(float(np.percentile(sec, 95)), 3),
             "examples": [r.get("rewrite", "") for r in recs[:5]]}
 
 
-def judge_smoke(s: dict, max_p95: float, min_format: float) -> tuple[bool, str]:
+def judge_smoke(s: dict, max_p95: float, min_format: float, min_distinct: float = 0.8) -> tuple[bool, str]:
     if s["p95_s"] > max_p95:
         return False, f"p95 {s['p95_s']:.2f} s > {max_p95:g} s trên CPU của cụm"
     if s["format_rate"] < min_format:
         return False, f"chỉ {s['format_rate']:.0%} câu ra tiêu đề đúng định dạng (cần ≥ {min_format:.0%})"
-    return True, f"p50 {s['p50_s']:.2f} s · p95 {s['p95_s']:.2f} s ≤ {max_p95:g} s · đúng định dạng {s['format_rate']:.0%}"
+    if s.get("distinct_rate", 1.0) < min_distinct:
+        return False, (f"chỉ {s['distinct_rate']:.0%} câu viết lại khác nhau (cần ≥ {min_distinct:.0%}): "
+                       "model trả gần như cùng một tiêu đề cho mọi câu")
+    return True, (f"p50 {s['p50_s']:.2f} s · p95 {s['p95_s']:.2f} s ≤ {max_p95:g} s · đúng định dạng {s['format_rate']:.0%}"
+                  f" · khác nhau {s.get('distinct_rate', 1.0):.0%}")
 
 
 def cmd_smoke(a) -> int:
@@ -220,7 +248,8 @@ def cmd_smoke(a) -> int:
         return 1
     items = gs.load(a.golden, "dev", a.n) or gs.load(a.golden, None, a.n)
     s = smoke(a.base_url, [it["query"] for it in items], env("REWRITER_API_KEY", ""))
-    ok, why = judge_smoke(s, float(env("REWRITER_MAX_P95") or a.max_p95), float(env("REWRITER_MIN_FORMAT") or a.min_format))
+    ok, why = judge_smoke(s, float(env("REWRITER_MAX_P95") or a.max_p95), float(env("REWRITER_MIN_FORMAT") or a.min_format),
+                          float(env("REWRITER_MIN_DISTINCT") or a.min_distinct))
     log.info("%s smoke test CPU: %s · vd: %s", "✓ ĐẠT" if ok else "✗ KHÔNG ĐẠT", why, s["examples"][:3])
     ml = _ml()
     if ml:
@@ -230,7 +259,8 @@ def cmd_smoke(a) -> int:
                 rid = run["info"]["run_id"]
                 ml.set_tag(rid, "cpu_smoke", "passed" if ok else "failed")
                 ml.set_tag(rid, "cpu_smoke_reason", why)
-                ml.log_batch(rid, metrics={"cpu_p50_s": s["p50_s"], "cpu_p95_s": s["p95_s"], "cpu_format_rate": s["format_rate"]})
+                ml.log_batch(rid, metrics={"cpu_p50_s": s["p50_s"], "cpu_p95_s": s["p95_s"], "cpu_format_rate": s["format_rate"],
+                                           "cpu_distinct_rate": s["distinct_rate"]})
         except Exception as e:
             log.warning("không ghi được kết quả smoke vào MLflow: %r", e)
     return 0 if ok else 1
@@ -266,6 +296,7 @@ def main(argv=None) -> int:
     s.add_argument("--golden", required=True); s.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     s.add_argument("--n", type=int, default=30); s.add_argument("--wait", type=int, default=300)
     s.add_argument("--max-p95", type=float, default=6.0); s.add_argument("--min-format", type=float, default=0.95)
+    s.add_argument("--min-distinct", type=float, default=0.8)
     pr = sub.add_parser("promote"); pr.add_argument("--manifest", required=True)
     a = p.parse_args(argv)
     return {"check": cmd_check, "smoke": cmd_smoke, "promote": cmd_promote}[a.cmd](a)

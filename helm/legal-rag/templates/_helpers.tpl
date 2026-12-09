@@ -102,8 +102,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $g := .Values.rewriter.gate -}}
 - { name: REWRITER_MODEL_REF, value: {{ include "legal-rag.rewriterRef" . | quote }} }
 - { name: GOLDEN_REF, value: {{ .Values.quality.golden | quote }} }
+- { name: RETRIEVER_REF, value: "phapdien_{{ .Values.data.version }}" }   # model viết lại được chấm trên collection này
 - { name: REWRITER_MAX_P95, value: {{ $g.maxP95Seconds | quote }} }
 - { name: REWRITER_MIN_FORMAT, value: {{ $g.minFormatRate | quote }} }
+- { name: REWRITER_MIN_DISTINCT, value: {{ $g.minDistinctRate | default 0.8 | quote }} }
+- { name: REWRITER_GATE_ALLOW_UNVERIFIED, value: {{ $g.allowUnverified | default false | quote }} }
 - { name: MLFLOW_TRACKING_URI, value: {{ .Values.quality.mlflow.uri | quote }} }
 - { name: MLFLOW_REWRITER_EXPERIMENT, value: {{ $g.experiment | quote }} }
 - { name: MLFLOW_REWRITER_MODEL, value: {{ $g.model | quote }} }

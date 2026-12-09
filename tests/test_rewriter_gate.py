@@ -6,6 +6,7 @@ notebook publish (candidate) -> Job deploy check -> smoke test trên llama.cpp g
 import gzip
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -19,7 +20,7 @@ from tests.fake_mlflow import FakeMlflow
 
 class FakeLlama(BaseHTTPRequestHandler):
     """llama-server giả: /health + /v1/chat/completions (OpenAI-compatible). reply/delay chỉnh theo từng test."""
-    reply, delay, seen = "Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con", 0.0, []
+    reply, delay, seen = "Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con lần {n}", 0.0, []
 
     def log_message(self, *a):
         pass
@@ -39,7 +40,9 @@ class FakeLlama(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeLlama.seen.append(body)
         time.sleep(FakeLlama.delay)
-        self._send(200, {"choices": [{"message": {"content": FakeLlama.reply}}], "usage": {"prompt_tokens": 90, "completion_tokens": 12}})
+        m = re.search(r"trường hợp (\d+)", body["messages"][-1]["content"])
+        reply = FakeLlama.reply.format(n=m.group(1) if m else "0")     # mỗi câu một tiêu đề khác nhau (trừ khi test cố ý)
+        self._send(200, {"choices": [{"message": {"content": reply}}], "usage": {"prompt_tokens": 90, "completion_tokens": 12}})
 
 
 def summary(nd):
@@ -55,6 +58,9 @@ def test_decide():
     assert not rg.decide(summary(0.440), o, champ, 0.01, "eval/golden_v1.jsonl.gz")[0]   # tụt 0,015 so với champion
     assert rg.decide(summary(0.446), o, champ, 0.01, "eval/golden_v1.jsonl.gz")[0]        # tụt 0,009: cho qua
     assert rg.decide(summary(0.440), o, champ, 0.01, "eval/golden_v2.jsonl.gz")[0]        # bộ câu hỏi khác: chỉ so câu gốc
+    champ_r = {**champ, "params": {**champ["params"], "retriever": "phapdien_v1"}}
+    assert not rg.decide(summary(0.440), o, champ_r, 0.01, "eval/golden_v1.jsonl.gz", "phapdien_v1")[0]
+    assert rg.decide(summary(0.440), o, champ_r, 0.01, "eval/golden_v1.jsonl.gz", "phapdien_v2")[0]  # chỉ mục mới: chỉ so câu gốc
 
 
 def test_fingerprint():
@@ -62,13 +68,14 @@ def test_fingerprint():
         f = Path(d) / "model.gguf"
         f.write_bytes(b"GGUF" + bytes(range(256)) * 10)
         m = rg.make_manifest(f, base_model="Qwen/Qwen2.5-1.5B-Instruct", quant="Q4_K_M", checkpoint="ck")
-        a = rg.describe(m, "eval/golden_v1.jsonl.gz", "models/qwen-rewriter/v1")
+        a = rg.describe(m, "eval/golden_v1.jsonl.gz", "models/qwen-rewriter/v1", "phapdien_v1")
         assert rg.fingerprint(a) == rg.fingerprint(dict(a))
         f.write_bytes(b"GGUF other")                                # train lại -> file khác -> vân tay khác
         b = rg.describe(rg.make_manifest(f, base_model="x", quant="Q4_K_M", checkpoint="ck"), "eval/golden_v1.jsonl.gz",
-                        "models/qwen-rewriter/v1")
+                        "models/qwen-rewriter/v1", "phapdien_v1")
         assert rg.fingerprint(a) != rg.fingerprint(b)
         assert rg.fingerprint(a) != rg.fingerprint({**a, "golden": "eval/golden_v2.jsonl.gz"})
+        assert rg.fingerprint(a) != rg.fingerprint({**a, "retriever": "phapdien_v2"})   # đổi chỉ mục -> phải chấm lại
         assert a["prompt_sha"] == rg.prompt_sha() and a["gen.max_tokens"] == 48
 
 
@@ -91,7 +98,7 @@ def test_lifecycle():
                     f.write(json.dumps({"item_id": f"q{i}", "split": "dev" if i % 3 == 0 else "test", "lv_name": "Đất đai",
                                         "query": f"Bố mẹ cho đất rồi đòi lại được không, trường hợp {i}?", "gold": ["k|1"]}) + "\n")
             os.environ.update(MLFLOW_TRACKING_URI="http://mlflow.test", GOLDEN_REF="eval/golden_v1.jsonl.gz",
-                              REWRITER_MODEL_REF="models/qwen-rewriter/v1", REWRITER_MAX_P95="6", REWRITER_MIN_FORMAT="0.95")
+                              REWRITER_MODEL_REF="models/qwen-rewriter/v1", RETRIEVER_REF="phapdien_v1", REWRITER_MAX_P95="6", REWRITER_MIN_FORMAT="0.95")
             mf, skip = str(d / "manifest.json"), str(d / "skip")
             smoke = lambda *a: rg.main(["smoke", "--manifest", mf, "--skip", skip, "--golden", str(d / "golden.jsonl.gz"),
                                         "--base-url", base, "--n", "10", "--wait", "5", *a])
@@ -100,7 +107,7 @@ def test_lifecycle():
             assert rg.main(["check", "--manifest", mf, "--skip", skip]) == 1
 
             # notebook: cổng offline đạt -> run passed + phiên bản 1, alias candidate
-            desc = rg.describe(manifest, "eval/golden_v1.jsonl.gz", "models/qwen-rewriter/v1")
+            desc = rg.describe(manifest, "eval/golden_v1.jsonl.gz", "models/qwen-rewriter/v1", "phapdien_v1")
             ok, why = rg.decide(summary(0.440), summary(0.430), None)
             out = rg.publish(desc, summary(0.440), summary(0.430), ok, why, name="rewriter v1",
                              artifacts={"manifest.json": json.dumps(manifest)})
@@ -124,6 +131,11 @@ def test_lifecycle():
             assert rg.main(["promote", "--manifest", mf]) == 0
             assert fake.models["legal-rag-rewriter"]["aliases"]["champion"] == "1"
 
+            # đổi data.version (chỉ mục mới) mà chưa chấm lại model viết lại trên chỉ mục đó -> chặn
+            os.environ["RETRIEVER_REF"] = "phapdien_v2"
+            assert rg.main(["check", "--manifest", mf, "--skip", skip]) == 1
+            os.environ["RETRIEVER_REF"] = "phapdien_v1"
+
             # lần deploy sau (chỉ đổi code): đã đạt cả hai bước -> ghi skip, smoke bỏ qua không gọi model
             assert rg.main(["check", "--manifest", mf, "--skip", skip]) == 0 and open(skip).read() == out["run_id"]
             n = len(FakeLlama.seen)
@@ -135,15 +147,19 @@ def test_lifecycle():
             m2 = rg.make_manifest(gguf, base_model="Qwen/Qwen2.5-1.5B-Instruct", quant="Q4_K_M", checkpoint="ck")
             (d / "manifest.json").write_text(json.dumps(m2))
             os.environ["REWRITER_MODEL_REF"] = "models/qwen-rewriter/v2"
-            d2 = rg.describe(m2, "eval/golden_v1.jsonl.gz", "models/qwen-rewriter/v2")
+            d2 = rg.describe(m2, "eval/golden_v1.jsonl.gz", "models/qwen-rewriter/v2", "phapdien_v1")
             o2 = rg.publish(d2, summary(0.445), summary(0.430), True, "đạt", name="rewriter v2")
-            FakeLlama.reply = "Xin chào, tôi là trợ lý"                # không có "Tiêu đề:", 5 từ -> vẫn đọc được dòng đầu
+            FakeLlama.reply = "Xin chào, tôi là trợ lý số {n}"         # không có "Tiêu đề:", 7 từ -> vẫn đọc được dòng đầu
             assert smoke() == 0
+            FakeLlama.reply = "Tiêu đề: Quyền sử dụng đất"            # đúng định dạng nhưng mọi câu cùng một tiêu đề
+            assert smoke() == 1
+            t2 = {t["key"]: t["value"] for t in fake.runs[o2["run_id"]]["data"]["tags"]}
+            assert t2["cpu_smoke"] == "failed" and "khác nhau" in t2["cpu_smoke_reason"]
             FakeLlama.reply = "Tôi"                                    # 1 từ -> không đọc được tiêu đề
             assert smoke() == 1
             t2 = {t["key"]: t["value"] for t in fake.runs[o2["run_id"]]["data"]["tags"]}
             assert t2["cpu_smoke"] == "failed" and "định dạng" in t2["cpu_smoke_reason"]
-            FakeLlama.reply, FakeLlama.delay = "Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con", 0.05
+            FakeLlama.reply, FakeLlama.delay = "Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con lần {n}", 0.05
             os.environ["REWRITER_MAX_P95"] = "0.01"
             assert smoke() == 1                                        # chậm hơn ngưỡng p95
             assert fake.models["legal-rag-rewriter"]["aliases"]["champion"] == "1"   # production giữ model cũ
@@ -154,9 +170,43 @@ def test_lifecycle():
     finally:
         srv.shutdown()
         rg.Mlflow = old_ml
-        FakeLlama.reply, FakeLlama.delay = "Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con", 0.0
+        FakeLlama.reply, FakeLlama.delay = "Tiêu đề: Đòi lại quyền sử dụng đất đã tặng cho con lần {n}", 0.0
         os.environ.clear()
         os.environ.update(old_env)
+
+
+def test_check_fails_closed_without_mlflow():
+    """MLflow sập: không xác minh được model đã đạt cổng offline -> chặn deploy (trừ khi bật cờ khẩn cấp)."""
+    def down():
+        raise rg.MlflowError(0, "UNAVAILABLE", "connection refused")
+
+    class Broken:
+        def experiment_id(self, *_):
+            raise ConnectionError("mlflow timeout")
+
+    old_ml, old_env = rg.Mlflow, dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            mf = Path(d) / "manifest.json"
+            mf.write_text(json.dumps({"gguf_sha256": "ab" * 32, "base_model": "x", "quant": "Q4_K_M"}))
+            os.environ.update(GOLDEN_REF="eval/golden_v1.jsonl.gz", REWRITER_MODEL_REF="models/qwen-rewriter/v9")
+            os.environ.pop("REWRITER_GATE_ALLOW_UNVERIFIED", None)
+            for fake in (down, Broken):                                 # không tạo được client / tra cứu lỗi
+                rg.Mlflow = fake
+                assert rg.main(["check", "--manifest", str(mf)]) == 1
+            os.environ["REWRITER_GATE_ALLOW_UNVERIFIED"] = "true"
+            assert rg.main(["check", "--manifest", str(mf)]) == 0     # cờ khẩn cấp: chỉ còn smoke test
+    finally:
+        rg.Mlflow = old_ml
+        os.environ.clear()
+        os.environ.update(old_env)
+
+
+def test_judge_smoke_distinct():
+    s = {"p95_s": 2.0, "p50_s": 1.0, "format_rate": 1.0, "distinct_rate": 0.1}
+    ok, why = rg.judge_smoke(s, 15, 0.95)
+    assert not ok and "khác nhau" in why
+    assert rg.judge_smoke({**s, "distinct_rate": 0.9}, 15, 0.95)[0]
 
 
 def main():

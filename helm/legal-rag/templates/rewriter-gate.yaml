@@ -134,7 +134,7 @@ metadata:
     app.kubernetes.io/name: legal-rag-rewriter-promote
     app.kubernetes.io/instance: {{ .Release.Name }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook: post-install,post-upgrade,post-rollback   # helm rollback -> champion quay về bản đang chạy
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 0

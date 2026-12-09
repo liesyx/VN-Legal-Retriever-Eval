@@ -66,7 +66,8 @@ Vận hành:
 kubectl -n legal-rag get pods
 kubectl -n legal-rag logs deploy/legal-rag -c fetch-artifacts   # tải model
 kubectl -n legal-rag logs deploy/legal-rag -c api
-helm -n legal-rag rollback legal-rag                            # quay lại bản trước (image + phiên bản dữ liệu)
+helm -n legal-rag rollback legal-rag                            # quay lại bản trước (image + phiên bản dữ liệu); Job promote
+                                                               # (post-rollback) gắn champion về bản đang chạy
 ```
 
 UI web: Headlamp tại `headlamp.oci.lexsy.pro.vn` (NodePort 30085, chart observability, Jenkins tự deploy) — tự đăng nhập bằng SA `headlamp`, quyền chỉ trong legal-rag/observability; domain phải có basic auth ở proxy Coolify (README V.3).
