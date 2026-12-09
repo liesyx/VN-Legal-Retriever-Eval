@@ -69,6 +69,8 @@ rewriter:
     smokeQuestions: 30                # số câu dev viết lại trên CPU của cụm
     maxP95Seconds: 15                 # = timeout của node Qwen trong n8n (15 s); 2 CPU của cụm đo p95 10,9 s, ngưỡng 6 s đã chặn
     minFormatRate: 0.95               # tỉ lệ câu ra "Tiêu đề: ..." 3–30 từ
+    minDistinctRate: 0.8              # tỉ lệ câu viết lại khác nhau: chặn model trả cùng một tiêu đề cho mọi câu
+    allowUnverified: false            # true = cho qua khi KHÔNG tra được MLflow (chỉ còn smoke test). Chỉ dùng khẩn cấp
     timeoutSeconds: 1200
     experiment: legal-rag-rewrite     # MLflow (cùng server với quality.mlflow.uri)
     model: legal-rag-rewriter         # Model Registry: candidate (notebook) -> champion (sau deploy)
@@ -94,8 +96,8 @@ quality:
   enabled: false                      # bật (true) cùng lúc đổi data.version sang bản do notebook Kaggle đẩy lên
                                       # (lúc đó MinIO mới có bộ câu hỏi chuẩn; thiếu file thì Job lỗi -> không deploy được)
   golden: eval/golden_v1.jsonl.gz     # trên MinIO bucket s3.bucket — tạo bằng: python -m mlops.golden qrels.parquet ...
-  minNdcg10: 0.40                     # benchmark: hybrid 0,428 trên 494 câu test (không rerank)
-  maxDrop: 0.01                       # được tụt tối đa 0,01 so với champion (nhiễu đo ~±0,02 với 494 câu)
+  minNdcg10: 0.40                     # mức sàn: hybrid 0,430, dense AITeamVN 0,415; bge-m3 0,364, BM25 0,285 (483 câu test)
+  maxDrop: 0.01                       # được tụt tối đa 0,01 so với champion (khoảng tin cậy 95 % ≈ ±0,03 với 483 câu)
   sample: 0                           # 0 = toàn bộ 494 câu; đặt 150 nếu máy quá chậm
   timeoutSeconds: 1800
   mlflow:

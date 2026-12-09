@@ -60,7 +60,7 @@ thu thập dữ liệu → train → chọn checkpoint → đóng gói → quali
                       ▼
 ┌─────────────────────── 2. DEPLOY (Jenkins → Helm → k3s) ───────────────────────┐
 │ pre-upgrade Job "legal-rag-rewriter-gate":                                       │
-│   a. MLflow đã có run ĐẠT cho đúng fingerprint (model vN + golden + prompt)?     │
+│   a. MLflow đã có run ĐẠT cho đúng fingerprint (model + collection + golden + prompt)?│
 │      chưa có → DỪNG deploy                                                       │
 │   b. Smoke test trên CPU của cụm: nạp GGUF, viết lại 30 câu dev                  │
 │      p95 ≤ 6 s và ≥ 95 % câu parse đúng format → đạt; không → DỪNG deploy        │
@@ -100,7 +100,7 @@ Hai lớp, giống cách gate của retriever đang làm:
 | Lớp | Chạy ở đâu | Điều kiện đạt |
 |---|---|---|
 | Offline | Kaggle, sau khi train | nDCG@10(Qwen) ≥ nDCG@10(câu gốc) trên TEST **và** không thấp hơn champion quá **0,01** |
-| Trên cụm | pre-upgrade Job | Có run ĐẠT cùng fingerprint trong MLflow; smoke test CPU: **p95 ≤ 6 s**, **≥ 95 %** câu đúng format |
+| Trên cụm | pre-upgrade Job | Có run ĐẠT cùng fingerprint trong MLflow; smoke test CPU: **p95 ≤ 15 s**, **≥ 95 %** câu đúng format, **≥ 80 %** câu viết lại khác nhau; MLflow không tra được -> chặn |
 
 - **Fingerprint** = sha256 của file GGUF + phiên bản golden + prompt `sft_prompt` + tham số sinh (max_tokens, nhiệt độ 0).
 - Chấm offline bằng **chính file GGUF Q4** sẽ deploy, không phải model fp16, để lượng tử hoá không làm sai kết quả.
@@ -111,7 +111,7 @@ Hai lớp, giống cách gate của retriever đang làm:
 | File | Thay đổi |
 |---|---|
 | `kaggle/legal_rag_rewrite.ipynb` | Thêm: merge LoRA, chuyển GGUF Q4, chấm TEST bằng GGUF, gate offline, publish MinIO + Registry (`PUBLISH`, `REWRITER_VERSION`) |
-| `mlops/rewriter_gate.py` (mới) | `check` (MLflow fingerprint), `smoke` (30 câu, p95, format), `promote` (alias champion) |
+| `mlops/rewriter_gate.py` (mới) | `check` (MLflow fingerprint), `smoke` (30 câu, p95, format, tỉ lệ khác nhau), `promote` (alias champion) |
 | `mlops/rewrite.py` | `read_feedback_titles` + `build_pairs(extra=...)`: tiêu đề đã sửa vào train (lọc trùng với golden) |
 | `mlops/feedback.py` | Thêm lệnh `export-titles`: câu 👎 lượt 1 kèm tiêu đề Qwen đã viết, để người sửa |
 | `helm/legal-rag/templates/rewriter.yaml` (mới) | Deployment llama.cpp + initContainer rclone + Service NodePort 30086 + probe |
@@ -147,8 +147,9 @@ Qwen mất vài giây, n8n tự chuyển sang API, người dùng không thấy 
   Hướng phát triển: tích luỹ hội thoại thật từ log Loki, gán nhãn, rồi train tiếp.
 - Đánh giá đo **chất lượng tìm Điều** (nDCG@10), không đo chất lượng câu trả lời cuối.
 - Nhãn golden là silver label tự sinh: số đo dùng để **so sánh phiên bản**, không phải độ chính xác tuyệt đối.
-- Độ trễ trên CPU chưa đo thực tế, gate sẽ chặn nếu p95 vượt 6 s.
-- MLflow không truy cập được lúc deploy: bước `check` cho qua, chỉ dựa vào smoke test (không chặn deploy vì MLflow sập).
+- Độ trễ trên CPU cụm đo được p95 = 10,9 s; gate chặn nếu p95 vượt 15 s (= timeout node Qwen trong n8n).
+- MLflow không truy cập được lúc deploy: bước `check` **chặn** deploy (không có bằng chứng model đã đạt cổng offline thì không
+  phát hành; smoke test không đo chất lượng). Khẩn cấp: `rewriter.gate.allowUnverified=true` cho qua, Job ghi cảnh báo.
 
 ## 9. Kịch bản demo vòng đời
 

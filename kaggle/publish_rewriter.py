@@ -25,6 +25,7 @@ PUBLISH          = False                                 # chạy 1 lần False 
 QUANT, MAX_DROP  = "Q4_K_M", 0.01
 GOLDEN_VERSION   = 1
 GOLDEN_REF       = f"eval/golden_v{GOLDEN_VERSION}.jsonl.gz"   # = quality.golden trong helm values (vân tay khớp Job deploy)
+RETRIEVER_REF    = "phapdien_v1"   # collection mà index dùng để chấm tương ứng (= "phapdien_" + data.version trong helm values)
 LLAMA_CPP_REPO, LLAMA_CPP_REF = "https://github.com/ggml-org/llama.cpp", "master"   # nên ghim cùng bản với rewriter.image
 S3_BUCKET        = "legal-rag"
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
@@ -181,14 +182,14 @@ print(f"CPU Kaggle p50 {STATS['latency_p50_s']} s · p95 {STATS['latency_p95_s']
 
 # ───────────── 6. cổng offline -> publish ─────────────
 MODEL_REF = f"models/qwen-rewriter/v{REWRITER_VERSION}"
-DESC = rg.describe(MANIFEST, GOLDEN_REF, MODEL_REF)
+DESC = rg.describe(MANIFEST, GOLDEN_REF, MODEL_REF, RETRIEVER_REF)
 CHAMP, _ml = None, rg._ml()
 if _ml:
     try:
         CHAMP = rg.champion(_ml)
     except Exception as e:
         print("không đọc được champion:", repr(e))
-GATE_OK, GATE_WHY = rg.decide(S_GGUF, S_ORIG, CHAMP, MAX_DROP, GOLDEN_REF)
+GATE_OK, GATE_WHY = rg.decide(S_GGUF, S_ORIG, CHAMP, MAX_DROP, GOLDEN_REF, RETRIEVER_REF)
 print(("✓ ĐẠT" if GATE_OK else "✗ KHÔNG ĐẠT"), "—", GATE_WHY, "· vân tay", rg.fingerprint(DESC))
 if PUBLISH and GATE_OK:
     import boto3
